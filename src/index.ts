@@ -9,11 +9,12 @@ import { config, providerConfigured } from "./config";
 import { createPlanner } from "./orchestrator/planner";
 import { advance } from "./orchestrator/stateMachine";
 import { topoWaves, downstreamOf } from "./orchestrator/scheduler";
+import { executeRecord } from "./orchestrator/engine";
 import { createAgentRunner } from "./worker/agentRunner";
 import { createRepoProvider } from "./repo";
 import { createGitClient } from "./repo/git";
 import { createStore } from "./store";
-import { AgentResult, TaskRecord, TaskState } from "./types";
+import { TaskRecord, TaskState } from "./types";
 
 function hr(t: string): void {
   console.log(`\n=== ${t} ===`);
@@ -53,7 +54,6 @@ async function main(): Promise<void> {
   hr("2. 依赖拓扑分波（编排）");
   const { waves, cyclic } = topoWaves(tasks);
   waves.forEach((w, i) => console.log(`  波${i + 1}: [${w.map((t) => t.id).join(", ")}]  (波内可并行)`));
-  const blocked = new Set<string>(cyclic);
   if (cyclic.length) {
     console.log(`  ⚠ 成环/悬空依赖，标记 BLOCKED: ${cyclic.join(", ")}`);
     cyclic.forEach((id) => {
@@ -63,7 +63,8 @@ async function main(): Promise<void> {
     });
   }
 
-  // 3) 逐波执行：每任务独立 git 分支 + agent 写码 + commit + push + 开 PR + (mock)审核合入
+  // 3) 逐波执行（共享引擎；每步落库，崩溃可 resume）
+  const ctx = { runner, provider, git, store, autoApprove: config.autoApprove };
   for (let i = 0; i < waves.length; i++) {
     hr(`3.${i + 1} 执行波${i + 1}`);
     for (const t of waves[i]) {
@@ -72,34 +73,18 @@ async function main(): Promise<void> {
         console.log(`  ${t.id}: 已 BLOCKED，跳过`);
         continue;
       }
-      advance(r, TaskState.IN_PROGRESS, "worker 开始");
-      const { branch, dir } = git.createWorktree(t.id);
-      const out = await runner.run(t, dir);
-      const sha = git.commitAll(dir, `feat(${t.id}): ${t.title} [agent]`);
-      const pushed = git.push(branch);
-      r.result = { ...out, branch, commitSha: sha, pushed } as AgentResult;
-      git.removeWorktree(dir);
-
-      if (!out.selfTestPassed || !sha) {
-        advance(r, TaskState.BLOCKED, "自测失败/无改动");
-        blocked.add(t.id);
-        store.save(r);
-        console.log(`  ${t.id}: ❌ BLOCKED (${out.selfTestPassed ? "无改动" : "自测失败"})`);
-        continue;
-      }
-      advance(r, TaskState.REVIEW_PENDING, "PR 已开");
-      const pr = await provider.openPullRequest(t, r.result);
-      r.prNumber = pr.number;
-      r.prUrl = pr.webUrl;
-      advance(r, TaskState.MERGED, "人审核通过并合入(mock)");
-      store.save(r);
-      console.log(`  ${t.id}: ✅ ${branch.slice(0, 22)}… commit ${sha.slice(0, 7)} PR#${pr.number} → MERGED`);
+      await executeRecord(r, ctx);
+      console.log(
+        `  ${t.id}: ${r.state}` +
+          `${r.result?.branch ? " branch=" + r.result.branch.slice(0, 20) : ""}` +
+          `${r.prNumber !== undefined ? " PR#" + r.prNumber : ""}` +
+          `${!config.autoApprove && r.state === TaskState.REVIEW_PENDING ? " (停在此，待 resume)" : ""}`
+      );
     }
-
-    // 波内若有失败，传导下游 BLOCKED
-    if (blocked.size) {
-      const down = downstreamOf(tasks, blocked);
-      down.forEach((id) => {
+    // 上游失败传导下游 BLOCKED
+    const failed = new Set(store.all().filter((x) => x.state === TaskState.BLOCKED).map((x) => x.task.id));
+    if (failed.size) {
+      downstreamOf(tasks, failed).forEach((id) => {
         const rr = byId.get(id)!;
         if (rr.state !== TaskState.BLOCKED && rr.state !== TaskState.MERGED) {
           advance(rr, TaskState.BLOCKED, "上游失败");

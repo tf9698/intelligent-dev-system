@@ -11,6 +11,7 @@
     "verify:github": "tsx src/live.ts verify",
     "live:pr": "tsx src/live.ts pr",
     "store:inspect": "tsx src/store/inspect.ts",
+    "resume": "tsx src/orchestrator/resume.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

@@ -61,6 +61,10 @@ export const config = {
     pgUrl: process.env.PG_URL || "",
   },
 
+  // mock 审核闸门：true=自动把 REVIEW_PENDING 推进到 MERGED（演示用）；
+  // false=停在 REVIEW_PENDING，留给 `resume` 或人工合入。
+  autoApprove: (process.env.AUTO_APPROVE || "true") !== "false",
+
   worker: {
     // headless coding agent：claude | codex（本机均已安装）。
     kind: (process.env.AGENT_WORKER || "claude") as "claude" | "codex",

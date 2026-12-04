@@ -22,6 +22,13 @@ npm run dev "给系统加一个导出 CSV 报告的功能"   # 跑通多任务�
 npm run selftest                                # 调度器逻辑自检(分波/成环/失败传导)
 ```
 
+崩溃/续跑演示（持久化真用起来）：
+```bash
+AUTO_APPROVE=false npm run dev "某需求"   # 任务停在 REVIEW_PENDING 并落库
+npm run store:inspect                     # 另一进程读回，确认已落盘
+npm run resume                            # 从库里续跑未完成 → MERGED
+```
+
 会打印每一步和状态机迁移：`INTAKE -> PLANNED -> IN_PROGRESS -> REVIEW_PENDING -> MERGED`。
 
 ## 目录结构
@@ -33,6 +40,8 @@ src/
   orchestrator/
     stateMachine.ts     任务状态机（允许迁移 + 留痕）——系统脊柱
     scheduler.ts        依赖拓扑分波 + 成环/悬空检测 + 失败向下传导（分工编排核心）
+    engine.ts           共享执行引擎（单任务 PLANNED→合入；dev 与 resume 复用，每步落库）
+    resume.ts           从持久化库续跑未完成的任务（崩溃恢复）
     planner.ts          需求分解（MockPlanner 分层链 + LLMPlanner 真模型，强制三段式）
   worker/
     agentRunner.ts      coding agent 抽象（MockAgentRunner；按门控切真 worker）
