@@ -100,13 +100,39 @@ export class CliAgentRunner {
     const stdout = res.stdout || "";
     const files = changedFiles(worktreeDir);
     const ok = res.status === 0 && files.length > 0;
+
+    // claude --output-format json 是单个 JSON；解析 cost/usage 做可观测。
+    let costUsd: number | undefined,
+      inputTokens: number | undefined,
+      cacheReadTokens: number | undefined,
+      outputTokens: number | undefined,
+      turns: number | undefined,
+      resultText = stdout.replace(/\s+/g, " ").slice(0, 300);
+    try {
+      const j = JSON.parse(stdout);
+      costUsd = j.total_cost_usd;
+      turns = j.num_turns;
+      resultText = (typeof j.result === "string" ? j.result : stdout).replace(/\s+/g, " ").slice(0, 300);
+      if (j.usage) {
+        inputTokens = j.usage.input_tokens;
+        cacheReadTokens = j.usage.cache_read_input_tokens;
+        outputTokens = j.usage.output_tokens;
+      }
+    } catch {
+      /* 非 JSON 输出，保留原文摘要 */
+    }
+
     return {
       taskId: task.id,
       patchSummary:
-        (stdout.replace(/\s+/g, " ").slice(0, 400) || "(无输出)") +
-        `  [${config.worker.kind} ${((Date.now() - started) / 1000).toFixed(1)}s]`,
+        resultText + `  [${config.worker.kind} ${((Date.now() - started) / 1000).toFixed(1)}s]`,
       selfTestPassed: ok,
       filesChanged: files,
+      costUsd,
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      turns,
     };
   }
 }

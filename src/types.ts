@@ -41,6 +41,12 @@ export interface AgentOutput {
   patchSummary: string;
   selfTestPassed: boolean;
   filesChanged: string[];
+  /** 计费/用量观测（claude/codex JSON 解析，若可得）。 */
+  costUsd?: number;
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
+  turns?: number;
 }
 
 /** 编排引擎组装后的完整执行产物（含 git 信息）。 */

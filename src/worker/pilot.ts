@@ -39,6 +39,12 @@ async function main(): Promise<void> {
   console.log(`\n耗时: ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   console.log(`改动文件(${out.filesChanged.length}): ${out.filesChanged.join(", ") || "(无)"}`);
   console.log(`agent 摘要: ${out.patchSummary.slice(0, 400)}`);
+  if (out.costUsd !== undefined) {
+    console.log(
+      `\n用量: cost=$${out.costUsd?.toFixed(4)} | turns=${out.turns ?? "?"} | ` +
+        `input=${out.inputTokens ?? "?"} | cache_read=${out.cacheReadTokens ?? "?"} | output=${out.outputTokens ?? "?"}`
+    );
+  }
 
   const sha = git.commitAll(dir, `feat(${task.id}): ${task.title} [claude pilot]`);
   console.log(`\ncommit: ${sha || "(无改动，未提交)"}`);
