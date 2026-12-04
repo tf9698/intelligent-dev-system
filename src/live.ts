@@ -1,13 +1,14 @@
 /**
- * 接 GitHub 真仓：只读连通校验 + 推送 agent 分支 + 开真 PR。
- * 凭据只从 .env 读，绝不打印/回显 token（推送输出已屏蔽）。
- * 用法：
- *   RUN_MODE=live npm run verify:github          # 免费只读 GET，验证 token+仓库可达
- *   RUN_MODE=live npm run live:pr                # 推送最新 agent 分支 + main → 开 PR（写你账号）
- *   RUN_MODE=live npm run live:pr agent/T1-xxxx  # 指定分支
+ * 接 GitHub 真仓。两种凭据路径，都**不经我手回显密钥**：
+ *  A) GCM（推荐）：本机 credential.helper=manager 已存 GitHub 凭据 → git push 直接复用，无需 token。
+ *     此路径无 PAT 时，推送后打印 GitHub 一键开 PR 的 compare 链接。
+ *  B) PAT：若 .env 配了 GITHUB_TOKEN，则额外用 REST 自动开 PR。
  *
- * 前置：GitHub 建 fine-grained PAT（仅该仓 Pull requests/Contents 读写）+ 一个**空仓库**。
+ * 用法（owner/repo 走 .env 的 GITHUB_OWNER/GITHUB_REPO，或命令行参数）：
+ *   npm run verify:github [owner/repo]   只读 ls-remote / GET，验证可达，不写入不计费
+ *   npm run live:pr       [owner/repo]   推送 main + 最新 agent/* → 开 PR(自动或一键链接)
  */
+import { execFileSync } from "child_process";
 import { config } from "./config";
 import { createRepoProvider } from "./repo";
 import { createGitClient } from "./repo/git";
@@ -22,60 +23,95 @@ function authHeaders(): Record<string, string> {
   };
 }
 
-function requireCreds(): void {
-  if (!config.github.configured) {
-    throw new Error("未配置 GITHUB_TOKEN / GITHUB_OWNER（.env）。请先建 PAT 并填 .env。");
+/** owner/repo 解析：命令行 "owner/repo" 优先，其次 .env。 */
+function resolveRepo(argv?: string): { owner: string; repo: string } {
+  if (argv && argv.includes("/")) {
+    const [owner, repo] = argv.split("/");
+    return { owner, repo };
+  }
+  return { owner: config.github.owner, repo: config.github.repo };
+}
+
+function hasToken(): boolean {
+  return !!config.github.token;
+}
+
+/** 只读可达性检查：有 token 用 API GET，否则用 git ls-remote（GCM 认证）。 */
+async function verify(argv?: string): Promise<void> {
+  const { owner, repo } = resolveRepo(argv);
+  if (!owner || !repo) throw new Error("需提供 owner/repo（.env 的 GITHUB_OWNER，或命令行 owner/repo）");
+  if (hasToken()) {
+    console.log(`只读校验(API) GET /repos/${owner}/${repo}`);
+    const res = await fetch(`${API}/repos/${owner}/${repo}`, { headers: authHeaders() });
+    if (res.status === 404) throw new Error("仓库不存在或 token 无权限(404)");
+    if (!res.ok) throw new Error(`GitHub ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    const j = (await res.json()) as any;
+    console.log(`✅ 可达: ${j.full_name} | 默认分支=${j.default_branch} | size=${j.size}KB${j.size === 0 ? "(空仓)" : ""}`);
+  } else {
+    console.log(`只读校验(ls-remote, GCM 认证) https://github.com/${owner}/${repo}.git`);
+    try {
+      const out = execFileSync("git", ["ls-remote", "--heads", `https://github.com/${owner}/${repo}.git`], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000,
+      });
+      console.log(out.trim() ? `✅ 可达且已有分支:\n${out.trim().slice(0, 300)}` : `✅ 可达(空仓，无分支)`);
+    } catch (e: any) {
+      throw new Error(`ls-remote 失败：仓库不存在 或 GCM 未认证 GitHub。${String(e?.stderr || e).slice(0, 200)}`);
+    }
   }
 }
 
-async function verify(): Promise<void> {
-  requireCreds();
-  const { owner, repo } = config.github;
-  console.log(`只读校验 GET /repos/${owner}/${repo} （不写入、不计费）`);
-  const res = await fetch(`${API}/repos/${owner}/${repo}`, { headers: authHeaders() });
-  if (res.status === 404) throw new Error(`仓库不存在或 token 无权限 (404)`);
-  if (!res.ok) throw new Error(`GitHub 返回 ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const j = (await res.json()) as any;
-  const empty = j.size === 0;
-  console.log(`✅ 连通成功: ${j.full_name} | 默认分支=${j.default_branch} | size=${j.size}KB${empty ? "（空仓，未初始化）" : ""}`);
-  console.log(`   提示: 空仓可直接 push main; 非空且无匹配提交会被拒(不会 force)。`);
+/** 用 GCM（不带 token）推送一个 refspec。返回 {ok, out}。 */
+function pushGcm(url: string, refspec: string): { ok: boolean; out: string } {
+  try {
+    const out = execFileSync("git", ["push", url, refspec], {
+      cwd: config.git.targetPath, encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"], timeout: 120000,
+    });
+    return { ok: true, out };
+  } catch (e: any) {
+    return { ok: false, out: String(e?.stderr || e?.message || e) };
+  }
 }
 
-async function pr(branchArg?: string): Promise<void> {
-  requireCreds();
-  await verify();
-  const { owner, repo, token } = config.github;
+async function pr(argv?: string): Promise<void> {
+  const { owner, repo } = resolveRepo(argv);
+  if (!owner || !repo) throw new Error("需提供 owner/repo");
+  await verify(argv);
+
   const git = createGitClient();
   if (!git.isRepo()) throw new Error(`本地目标非 git 仓: ${config.git.targetPath}`);
+  const branch = process.argv[3]?.includes("/") ? process.argv[3] : git.latestAgentBranch();
+  if (!branch) throw new Error("没有可推送的 agent/* 分支（先跑 worker:pilot）");
 
-  const branch = branchArg || git.latestAgentBranch();
-  if (!branch) throw new Error("没有可推送的 agent/* 分支（先跑 worker:pilot 生成）");
-  console.log(`\n将推送分支: ${branch}`);
+  // GCM 推送 URL（无 token 也走系统凭据）
+  const url = hasToken()
+    ? `https://x-access-token:${config.github.token}@github.com/${owner}/${repo}.git`
+    : `https://github.com/${owner}/${repo}.git`;
 
-  const pushUrl = `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
-
-  // 1) 先确保 base(main) 存在（空仓首次需要）。失败不致命（可能已存在）。
-  const mainPush = git.pushRefWithToken("main:main", pushUrl, token);
-  console.log(`  push main: ${mainPush.ok ? "OK" : "跳过/已存在"}${mainPush.ok ? "" : " -> " + mainPush.masked.slice(0, 120)}`);
-
-  // 2) 推送 agent 分支
-  const brPush = git.pushRefWithToken(`${branch}:${branch}`, pushUrl, token);
-  if (!brPush.ok) throw new Error(`push ${branch} 失败: ${brPush.masked}`);
+  console.log(`\n将推送: branch=${branch}`);
+  const mainPush = pushGcm(url, "main:main");
+  console.log(`  push main: ${mainPush.ok ? "OK" : "跳过/已存在或需非空"}`);
+  const brPush = pushGcm(url, `${branch}:${branch}`);
+  if (!brPush.ok) throw new Error(`push ${branch} 失败: ${brPush.out.slice(0, 300)}`);
   console.log(`  push ${branch}: OK`);
 
-  // 3) 开真 PR（provider 走 REST，base=main，不 auto-merge）
-  const provider = createRepoProvider();
-  const fakeTask = { id: branch.split("/")[1] || "pilot", title: "agent 产出（试点 PR）", detail: `由智能开发系统 pilot 生成的 ${branch}`, dependsOn: [], acceptance: [] };
-  const result = { taskId: fakeTask.id, branch, patchSummary: `推送自本地试点分支 ${branch}`, selfTestPassed: true, filesChanged: [] };
-  const prRef = await provider.openPullRequest(fakeTask as any, result as any, "main");
-  console.log(`\n✅ 已开真 PR #${prRef.number}: ${prRef.webUrl}`);
-  console.log("   请在 GitHub 上人工 review 后合入（系统不 auto-merge）。");
+  if (hasToken()) {
+    const provider = createRepoProvider();
+    const fakeTask = { id: branch.split("/")[1] || "pilot", title: "agent 产出（试点 PR）", detail: `智能开发系统 pilot 生成 ${branch}`, dependsOn: [], acceptance: [] };
+    const result = { taskId: fakeTask.id, branch, patchSummary: `推送自 ${branch}`, selfTestPassed: true, filesChanged: [] };
+    const ref = await provider.openPullRequest(fakeTask as any, result as any, "main");
+    console.log(`\n✅ 已自动开 PR #${ref.number}: ${ref.webUrl}`);
+  } else {
+    const compare = `https://github.com/${owner}/${repo}/compare/main...${encodeURIComponent(branch)}?expand=1`;
+    console.log(`\nℹ 未配 PAT，已推分支。点下面链接一键开 PR（review 后再合，不 auto-merge）：\n  ${compare}`);
+  }
 }
 
 async function main(): Promise<void> {
   const mode = process.argv[2] || "verify";
-  if (mode === "verify") await verify();
-  else if (mode === "pr") await pr(process.argv[3]);
+  const arg = process.argv[3];
+  if (mode === "verify") await verify(arg);
+  else if (mode === "pr") await pr(arg);
   else throw new Error(`未知模式 ${mode}（verify|pr）`);
 }
 
