@@ -5,6 +5,7 @@
   "description": "智能开发系统 - AI writes code, humans review & merge. Semi-autonomous dev orchestrator (M0 skeleton).",
   "scripts": {
     "dev": "tsx src/index.ts",
+    "selftest": "tsx src/orchestrator/scheduler.selftest.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

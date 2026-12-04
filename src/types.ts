@@ -50,5 +50,7 @@ export interface TaskRecord {
   task: Task;
   state: TaskState;
   result?: AgentResult;
+  prNumber?: number;
+  prUrl?: string;
   history: Array<{ state: TaskState; at: string; note?: string }>;
 }

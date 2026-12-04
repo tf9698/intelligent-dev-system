@@ -1,40 +1,99 @@
 /**
- * 需求分解器。把一句需求 → 可执行任务 + 验收标准。
- * M0 内置 MockPlanner（离线可跑）；LLMPlanner 留接口，M1 接 zhisuaninfo 代理。
- * 关键设计：强制"三段式"验收标准（输入/输出/可机器验证），垃圾进就拒绝。
+ * 需求分解器。把一句需求 → 多个有依赖关系的可执行任务 + 验收标准。
+ * M0 内置 MockPlanner（离线可跑，给出典型分层依赖链演示分工）；
+ * LLMPlanner 走 zhisuaninfo OpenAI 兼容代理，强制"三段式 + 结构化 JSON"。
+ * 注意：LLMPlanner 会发**计费的 POST**，仅在 RUN_MODE=live 且配齐 key 时启用，绝不擅自触发。
  */
-import { hasLLM } from "../config";
-import { Task } from "../types";
+import { config, hasLLM } from "../config";
+import { AcceptanceCriterion, Task } from "../types";
 
 export interface Planner {
   decompose(requirement: string): Promise<Task[]>;
 }
 
-/** 离线 mock：把需求当作单任务，给出可跑通闭环的最小结构。 */
+/** 离线 mock：拆成"接口→业务→(文档)→测试"的分层依赖链，演示分工与编排。 */
 class MockPlanner implements Planner {
   async decompose(requirement: string): Promise<Task[]> {
+    const topic = requirement.slice(0, 30) || "未命名需求";
+    const mk = (
+      id: string,
+      title: string,
+      dependsOn: string[],
+      machineCheckableText: string
+    ): Task => ({
+      id,
+      title,
+      detail: `[${topic}] ${title}`,
+      dependsOn,
+      acceptance: [
+        { id: `${id}-ac1`, text: machineCheckableText, machineCheckable: true },
+        { id: `${id}-ac2`, text: "CI 通过", machineCheckable: true },
+        { id: `${id}-ac3`, text: "人工 review 语义正确", machineCheckable: false },
+      ],
+    });
     return [
-      {
-        id: "T1",
-        title: requirement.slice(0, 40) || "未命名任务",
-        detail: `由需求自动生成的占位任务。\n原始需求：${requirement}`,
-        acceptance: [
-          { id: "ac1", text: "新增文件并实现需求描述的功能", machineCheckable: true },
-          { id: "ac2", text: "自测脚本通过", machineCheckable: true },
-          { id: "ac3", text: "人工 review 确认语义正确", machineCheckable: false },
-        ],
-        dependsOn: [],
-      },
+      mk("T1", "定义数据模型与接口契约", [], "接口与类型定义编译通过"),
+      mk("T2", "实现核心业务逻辑", ["T1"], "单元测试通过"),
+      mk("T3", "编写使用文档", ["T1"], "文档链接可达"), // 与 T2 并行(同依赖 T1)
+      mk("T4", "补集成测试并合入主干", ["T2", "T3"], "集成测试全绿"),
     ];
   }
 }
 
-/** M1 接真模型的入口（此处不真调，避免 M0 依赖网络）。 */
-class LLMPlanner implements Planner {
-  async decompose(_requirement: string): Promise<Task[]> {
+function normalizeTask(raw: any): Task {
+  const acceptance: AcceptanceCriterion[] = Array.isArray(raw?.acceptance)
+    ? raw.acceptance.map((a: any, i: number) => ({
+        id: String(a.id ?? `ac${i}`),
+        text: String(a.text ?? ""),
+        machineCheckable: a.machineCheckable === true,
+      }))
+    : [];
+  // 三段式底线：至少一条可机器验证，否则拒绝该任务（垃圾进不出货）。
+  if (!acceptance.some((a) => a.machineCheckable)) {
     throw new Error(
-      "LLMPlanner 尚未实现：M1 接 zhisuaninfo OpenAI 兼容代理，产出结构化任务 JSON。"
+      `任务 ${raw?.id} 缺少可机器验证的验收标准（三段式不达标），拒绝编排。`
     );
+  }
+  return {
+    id: String(raw?.id ?? ""),
+    title: String(raw?.title ?? ""),
+    detail: String(raw?.detail ?? ""),
+    dependsOn: Array.isArray(raw?.dependsOn) ? raw.dependsOn.map(String) : [],
+    acceptance,
+  };
+}
+
+/** 真接模型的分解（计费 POST，仅 live 模式启用）。 */
+class LLMPlanner implements Planner {
+  async decompose(requirement: string): Promise<Task[]> {
+    const { baseUrl, apiKey, model } = config.llm;
+    const system =
+      "你是研发任务编排器。把需求拆成可独立验证的子任务。" +
+      '严格只输出 JSON: {"tasks":[{"id","title","detail","dependsOn":[],"acceptance":[{"id","text","machineCheckable":true|false}]}]}。' +
+      "每个任务至少 1 条 machineCheckable=true 的验收标准；" +
+      "若需求缺少可机器验证的要素，先产出一个‘澄清’任务而非硬编实现。";
+    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: requirement },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`LLMPlanner 调用失败: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as any;
+    const content = data?.choices?.[0]?.message?.content ?? "";
+    const parsed = JSON.parse(content);
+    if (!Array.isArray(parsed?.tasks)) throw new Error("LLMPlanner 返回非预期结构(缺 tasks 数组)");
+    return parsed.tasks.map(normalizeTask);
   }
 }
 

@@ -18,7 +18,8 @@
 
 ```bash
 npm install
-npm run dev "给仓库加一个导出 CSV 报告的功能"
+npm run dev "给系统加一个导出 CSV 报告的功能"   # 跑通多任务分工→编排→分支→PR→合入
+npm run selftest                                # 调度器逻辑自检(分波/成环/失败传导)
 ```
 
 会打印每一步和状态机迁移：`INTAKE -> PLANNED -> IN_PROGRESS -> REVIEW_PENDING -> MERGED`。
@@ -31,7 +32,8 @@ src/
   config.ts             .env 读取；mock/live 判定
   orchestrator/
     stateMachine.ts     任务状态机（允许迁移 + 留痕）——系统脊柱
-    planner.ts          需求分解（MockPlanner + LLMPlanner 接口）
+    scheduler.ts        依赖拓扑分波 + 成环/悬空检测 + 失败向下传导（分工编排核心）
+    planner.ts          需求分解（MockPlanner 分层链 + LLMPlanner 真模型，强制三段式）
   worker/
     agentRunner.ts      coding agent 抽象（MockAgentRunner；M1 换 OpenHands/Codex headless）
   repo/
@@ -54,7 +56,7 @@ src/
 ## 路线图
 
 - **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
-- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。待办：接真模型分解需求、接真 coding agent worker、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
+- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。待办：接真模型分解需求(LLMPlanner 代码已就绪，需授权计费调用)、接真 coding agent worker、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
 - **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
 
 ## 关键现实约束（诚实标注）
