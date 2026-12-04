@@ -14,6 +14,8 @@ export interface Invocation {
   command: string;
   args: string[];
   cwd: string;
+  /** 任务 prompt 走 stdin，绝不拼进命令行 —— 消除 shell 注入面。 */
+  stdin: string;
 }
 
 function buildPrompt(task: Task): string {
@@ -26,21 +28,21 @@ function buildPrompt(task: Task): string {
   );
 }
 
-/** 构造将执行的命令（不执行）。claude 用 cwd 锁目录；codex 用 -C。 */
+/** 构造将执行的命令（不执行）。prompt 走 stdin；claude 用 cwd 锁目录，codex 用 -C。 */
 export function buildInvocation(task: Task, worktreeDir: string): Invocation {
-  const prompt = buildPrompt(task);
+  const stdin = buildPrompt(task);
   if (config.worker.kind === "codex") {
     return {
       command: "codex",
-      args: ["exec", "--full-auto", "-C", worktreeDir, prompt],
+      args: ["exec", "--full-auto", "-C", worktreeDir],
       cwd: worktreeDir,
+      stdin,
     };
   }
   return {
     command: "claude",
     args: [
       "-p",
-      prompt,
       "--output-format",
       "json",
       "--allowedTools",
@@ -51,6 +53,7 @@ export function buildInvocation(task: Task, worktreeDir: string): Invocation {
       "--dangerously-skip-permissions",
     ],
     cwd: worktreeDir,
+    stdin,
   };
 }
 
@@ -88,11 +91,12 @@ function changedFiles(dir: string): string[] {
 /** 计费调用。仅在门控满足时被 worker 工厂启用。 */
 export class CliAgentRunner {
   async run(task: Task, worktreeDir: string): Promise<AgentOutput> {
-    const { command, args, cwd } = buildInvocation(task, worktreeDir);
+    const { command, args, cwd, stdin } = buildInvocation(task, worktreeDir);
     const started = Date.now();
     const res = spawnSync(command, args, {
       cwd,
-      shell: true, // Windows 下解析 claude.cmd/codex.cmd
+      input: stdin, // prompt 经 stdin 注入，命令行不含任何任务文本
+      shell: true, // Windows 下解析 claude.cmd/codex.cmd；argv 无用户数据，注入面已消除
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
       timeout: 10 * 60 * 1000,
