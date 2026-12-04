@@ -1,0 +1,84 @@
+# 智能开发系统 (intelligent-dev-system)
+
+一个 **AI 写代码、人审核合入** 的开发编排工具。自用 / 小团队内部使用。
+
+从「确定分工」到「功能实现」把能自动化的自动化，人在关键闸门处把关。
+
+## 这个 M0 是什么
+
+一个可运行的**编排骨架**，端到端跑通**一条单任务闭环**：
+
+```
+需求 → 分解(planner) → coding agent 写代码到独立分支 → 自动开 PR → 人审核 → 合入
+```
+
+默认 `mock` 模式，**零凭据、零网络即可跑**（`npm run dev`）。真实调用 Gitee / 模型的部分都留好了接口，M1 起逐步替换。
+
+## 快速开始
+
+```bash
+npm install
+npm run dev "给仓库加一个导出 CSV 报告的功能"
+```
+
+会打印每一步和状态机迁移：`INTAKE -> PLANNED -> IN_PROGRESS -> REVIEW_PENDING -> MERGED`。
+
+## 目录结构
+
+```
+src/
+  types.ts              核心领域类型 + 任务状态枚举
+  config.ts             .env 读取；mock/live 判定
+  orchestrator/
+    stateMachine.ts     任务状态机（允许迁移 + 留痕）——系统脊柱
+    planner.ts          需求分解（MockPlanner + LLMPlanner 接口）
+  worker/
+    agentRunner.ts      coding agent 抽象（MockAgentRunner；M1 换 OpenHands/Codex headless）
+  repo/
+    provider.ts         RepoProvider 接口（平台抽象）+ PR 文案构造
+    github.ts           GitHub 适配（fine-grained PAT，默认主战场）
+    gitee.ts            Gitee 适配（第二适配，PR 状态靠轮询）
+    index.ts            provider 工厂（按 REPO_PROVIDER 选）
+  store/
+    memory.ts           M0 内存 store；M1 换 Postgres
+  index.ts              闭环入口
+```
+
+## 三条铁律（设计约束）
+
+1. **绝不 auto-merge**：AI 产出永远落到 PR，人审核是最后防线。
+2. **worker 只写独立分支/worktree**：并发改代码互不踩踏，主干干净。
+3. **需求三段式验收**：planner 强制"输入/输出/可机器验证"，垃圾需求直接拒绝，不硬编。
+
+## 路线图
+
+- **M0（本骨架）**：状态机 + 闭环跑通（mock）。
+- **M1**：接真模型分解需求、接真 coding agent worker、PR 回流、worktree+git 真建分支、store→Postgres。
+- **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
+
+## 关键现实约束（诚实标注）
+
+- Gitee 的 webhook 面比 GitHub 薄，事件驱动不稳时**用轮询 PR 状态兜底**（见 `gitee.ts` 的 `getPullRequest`）。GitHub 为默认主战场，Gitee 作第二适配。
+- "不挂现有项目、独立自建"→ 工具第一个试点对象是**它自身**（吃自己的狗粮），目标仓库通过 `GITHUB_REPO` 配置。
+- 本机算力（RTX 3050Ti/2GB）**不承担模型推理**，推理走 `LLM_BASE_URL` 代理；本地只跑编排 + worker 容器。
+
+## 接入 GitHub（M1）
+
+1. GitHub → Settings → Developer settings → **Fine-grained personal access token**，只授权这一个仓库的 `Pull requests: Read&Write`、`Issues: Read&Write`、`Contents: Read&Write`。**不要**用账号密码。
+2. 建空仓库（显示名可写「智能开发系统」，仓库名 `intelligent-dev-system`）。
+3. 配 `.env`：
+
+```bash
+cp .env.example .env   # 填 GITHUB_TOKEN / GITHUB_OWNER，RUN_MODE=live
+```
+
+## 创建并推送到 GitHub
+
+```bash
+git init
+git add .
+git commit -m "chore: M0 编排引擎骨架（状态机 + RepoProvider + mock 闭环）"
+git remote add origin https://github.com/<你的用户名>/intelligent-dev-system.git
+git branch -M main
+git push -u origin main
+```

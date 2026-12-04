@@ -1,0 +1,87 @@
+/**
+ * 本地 git 集成。负责 worktree 建分支 / commit / push——这是"agent 代码真正落到远端"的关键。
+ * 铁律：worker 的改动只进 agent/* 分支（独立 worktree），绝不动基线分支。
+ * push 是凭据边界：无远端时 DRY-RUN（本地仍真建分支+commit，闭环可验证）。
+ */
+import { execFileSync } from "child_process";
+import * as fs from "fs";
+import * as path from "path";
+import { config } from "../config";
+
+function git(args: string[], cwd?: string): string {
+  try {
+    return execFileSync("git", args, {
+      cwd: cwd ?? config.git.targetPath,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch (e: any) {
+    const err = e?.stderr ? String(e.stderr).trim() : String(e?.message || e);
+    throw new Error(`git ${args.join(" ")} 失败: ${err}`);
+  }
+}
+
+export class GitClient {
+  isRepo(): boolean {
+    try {
+      return git(["rev-parse", "--is-inside-work-tree"]) === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  /** 当前基线分支名（worktree 从它拉出）。 */
+  baseBranch(): string {
+    try {
+      return git(["rev-parse", "--abbrev-ref", "HEAD"]);
+    } catch {
+      return "main";
+    }
+  }
+
+  hasRemote(): boolean {
+    try {
+      return !!git(["remote", "get-url", config.git.remoteName]);
+    } catch {
+      return false;
+    }
+  }
+
+  /** 从基线 HEAD 建一个独立 worktree + agent 分支。 */
+  createWorktree(taskId: string): { branch: string; dir: string } {
+    const branch = `agent/${taskId}-${Date.now().toString(36)}`;
+    const dir = path.resolve(config.git.targetPath, ".worktrees", taskId);
+    if (fs.existsSync(dir)) {
+      git(["worktree", "remove", "--force", dir]);
+    }
+    git(["worktree", "add", dir, "-b", branch, this.baseBranch()]);
+    return { branch, dir };
+  }
+
+  /** 在 worktree 内提交全部改动，返回 commit sha。 */
+  commitAll(dir: string, message: string): string | undefined {
+    git(["add", "-A"], dir);
+    const status = git(["status", "--porcelain"], dir);
+    if (!status) return undefined; // 无改动，跳过空提交
+    git(["commit", "-m", message], dir);
+    return git(["rev-parse", "HEAD"], dir);
+  }
+
+  /** 推分支到远端；无远端则 DRY-RUN，返回 false。 */
+  push(branch: string): boolean {
+    if (!this.hasRemote()) {
+      console.log(`  [git:DRY-RUN] would push ${config.git.remoteName} ${branch}`);
+      return false;
+    }
+    git(["push", "-u", config.git.remoteName, branch]);
+    return true;
+  }
+
+  removeWorktree(dir: string): void {
+    if (fs.existsSync(dir)) git(["worktree", "remove", "--force", dir]);
+  }
+}
+
+export function createGitClient(): GitClient {
+  return new GitClient();
+}

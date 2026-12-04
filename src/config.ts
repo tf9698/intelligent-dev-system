@@ -1,0 +1,65 @@
+/** 读环境配置。无 dotenv 依赖，手动解析 .env 以免 M0 引入额外包。 */
+import * as fs from "fs";
+import * as path from "path";
+
+function loadDotEnv(): void {
+  const p = path.resolve(process.cwd(), ".env");
+  if (!fs.existsSync(p)) return;
+  for (const raw of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const k = line.slice(0, eq).trim();
+    const v = line.slice(eq + 1).trim();
+    if (!(k in process.env)) process.env[k] = v;
+  }
+}
+loadDotEnv();
+
+export const config = {
+  runMode: (process.env.RUN_MODE || "mock") as "mock" | "live",
+  provider: (process.env.REPO_PROVIDER || "github") as "github" | "gitee",
+
+  github: {
+    token: process.env.GITHUB_TOKEN || "",
+    owner: process.env.GITHUB_OWNER || "",
+    repo: process.env.GITHUB_REPO || "intelligent-dev-system",
+    get configured(): boolean {
+      return !!(this.token && this.owner && this.repo);
+    },
+  },
+  gitee: {
+    token: process.env.GITEE_TOKEN || "",
+    owner: process.env.GITEE_OWNER || "",
+    repo: process.env.GITEE_REPO || "intelligent-dev-system",
+    get configured(): boolean {
+      return !!(this.token && this.owner && this.repo);
+    },
+  },
+
+  llm: {
+    baseUrl: process.env.LLM_BASE_URL || "",
+    apiKey: process.env.LLM_API_KEY || "",
+    model: process.env.LLM_MODEL || "",
+    get configured(): boolean {
+      return !!(this.baseUrl && this.apiKey && this.model);
+    },
+  },
+
+  git: {
+    // 工具驱动的目标仓库本地路径。默认指向自身（吃自己的狗粮）。
+    targetPath: process.env.TARGET_REPO_PATH || process.cwd(),
+    remoteName: process.env.GIT_REMOTE || "origin",
+  },
+};
+
+/** 当前选定 provider 在 live 模式下是否已配置凭据。 */
+export function providerConfigured(): boolean {
+  if (config.runMode !== "live") return false;
+  return config.provider === "gitee" ? config.gitee.configured : config.github.configured;
+}
+
+export function hasLLM(): boolean {
+  return config.runMode === "live" && config.llm.configured;
+}
