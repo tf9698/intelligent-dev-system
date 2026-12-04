@@ -73,14 +73,15 @@ function pushGcm(url: string, refspec: string): { ok: boolean; out: string } {
   }
 }
 
-async function pr(argv?: string): Promise<void> {
-  const { owner, repo } = resolveRepo(argv);
+async function pr(ownerRepoArg?: string): Promise<void> {
+  const { owner, repo } = resolveRepo(ownerRepoArg);
   if (!owner || !repo) throw new Error("需提供 owner/repo");
-  await verify(argv);
+  await verify(ownerRepoArg);
 
   const git = createGitClient();
   if (!git.isRepo()) throw new Error(`本地目标非 git 仓: ${config.git.targetPath}`);
-  const branch = process.argv[3]?.includes("/") ? process.argv[3] : git.latestAgentBranch();
+  // 分支：命令行第 4 个参数(argv[4])可选指定，否则取最新 agent/* 分支。
+  const branch = process.argv[4] || git.latestAgentBranch();
   if (!branch) throw new Error("没有可推送的 agent/* 分支（先跑 worker:pilot）");
 
   // GCM 推送 URL（无 token 也走系统凭据）
