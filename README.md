@@ -38,6 +38,7 @@ src/
     provider.ts         RepoProvider 接口（平台抽象）+ PR 文案构造
     github.ts           GitHub 适配（fine-grained PAT，默认主战场）
     gitee.ts            Gitee 适配（第二适配，PR 状态靠轮询）
+    git.ts              本地 git 集成：worktree 建分支 / commit / push（无远端 DRY-RUN）
     index.ts            provider 工厂（按 REPO_PROVIDER 选）
   store/
     memory.ts           M0 内存 store；M1 换 Postgres
@@ -52,8 +53,8 @@ src/
 
 ## 路线图
 
-- **M0（本骨架）**：状态机 + 闭环跑通（mock）。
-- **M1**：接真模型分解需求、接真 coding agent worker、PR 回流、worktree+git 真建分支、store→Postgres。
+- **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
+- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。待办：接真模型分解需求、接真 coding agent worker、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
 - **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
 
 ## 关键现实约束（诚实标注）

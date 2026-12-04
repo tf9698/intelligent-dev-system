@@ -84,8 +84,9 @@ async function main(): Promise<void> {
     console.log(`  ${r.task.id}: ${r.history.map((h) => h.state).join(" -> ")}`);
   }
   console.log(
-    "\n下一步(M1)：把 MockPlanner 换成真模型、MockAgentRunner 换成真 coding agent、" +
-      "第 4 步改为轮询 PR 状态；store 换 Postgres；接入 worktree+git 真实建分支。"
+    "\nM1 进度：git 集成已完成（真实 worktree 建 agent/* 分支 + commit，无远端时 push DRY-RUN）。" +
+      "\n剩余：MockPlanner→真模型、MockAgentRunner→真 coding agent、第4步→轮询 PR 状态、store→Postgres、" +
+      "配远端后 push+开真 PR。"
   );
 }
 

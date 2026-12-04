@@ -47,13 +47,12 @@ export class GitClient {
     }
   }
 
-  /** 从基线 HEAD 建一个独立 worktree + agent 分支。 */
+  /** 从基线 HEAD 建一个独立 worktree + agent 分支。目录带时间戳，避免与历史残留冲突。 */
   createWorktree(taskId: string): { branch: string; dir: string } {
-    const branch = `agent/${taskId}-${Date.now().toString(36)}`;
-    const dir = path.resolve(config.git.targetPath, ".worktrees", taskId);
-    if (fs.existsSync(dir)) {
-      git(["worktree", "remove", "--force", dir]);
-    }
+    const stamp = Date.now().toString(36);
+    const branch = `agent/${taskId}-${stamp}`;
+    const dir = path.resolve(config.git.targetPath, ".worktrees", `${taskId}-${stamp}`);
+    git(["worktree", "prune"]); // 只清理失效的旧 worktree 注册，不碰普通目录
     git(["worktree", "add", dir, "-b", branch, this.baseBranch()]);
     return { branch, dir };
   }
@@ -78,7 +77,11 @@ export class GitClient {
   }
 
   removeWorktree(dir: string): void {
-    if (fs.existsSync(dir)) git(["worktree", "remove", "--force", dir]);
+    try {
+      if (fs.existsSync(dir)) git(["worktree", "remove", "--force", dir]);
+    } catch {
+      /* 收尾失败不影响已建分支，忽略 */
+    }
   }
 }
 
