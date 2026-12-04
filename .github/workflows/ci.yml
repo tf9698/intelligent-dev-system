@@ -1,0 +1,24 @@
+name: CI
+# 闸门：PR 与推 main 时自动验证。绿了才允许人工合入（系统绝不 auto-merge）。
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: 安装依赖
+        run: npm ci
+      - name: 类型检查（含 agent 产出的全部 src）
+        run: npm run typecheck
+      - name: 调度器逻辑自检
+        run: npm run selftest
+      - name: 报告契约自检（若存在）
+        run: npm run report:selftest --if-present
