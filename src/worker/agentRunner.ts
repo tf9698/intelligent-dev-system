@@ -5,7 +5,9 @@
  */
 import * as fs from "fs";
 import * as path from "path";
+import { config } from "../config";
 import { AgentOutput, Task } from "../types";
+import { CliAgentRunner } from "./cliAgent";
 
 export interface AgentRunner {
   /** 把代码改动写进给定的 worktree 目录（分支由 GitClient 创建）。 */
@@ -36,6 +38,10 @@ class MockAgentRunner implements AgentRunner {
 }
 
 export function createAgentRunner(): AgentRunner {
-  // 未来根据配置返回真 worker。
+  // 真 worker 仅在 live + 显式计费开关满足时启用；否则 mock（零成本、离线可跑）。
+  if (config.worker.real) {
+    console.log(`  [worker] 使用真实 headless agent: ${config.worker.kind} (计费)`);
+    return new CliAgentRunner();
+  }
   return new MockAgentRunner();
 }

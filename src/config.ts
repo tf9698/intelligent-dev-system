@@ -52,6 +52,17 @@ export const config = {
     targetPath: process.env.TARGET_REPO_PATH || process.cwd(),
     remoteName: process.env.GIT_REMOTE || "origin",
   },
+
+  worker: {
+    // headless coding agent：claude | codex（本机均已安装）。
+    kind: (process.env.AGENT_WORKER || "claude") as "claude" | "codex",
+    // 真 worker 默认关闭——只有 live + 显式计费开关同时满足才发模型请求。
+    get real(): boolean {
+      return (
+        config.runMode === "live" && process.env.ALLOW_BILLED_AGENT_RUNS === "true"
+      );
+    },
+  },
 };
 
 /** 当前选定 provider 在 live 模式下是否已配置凭据。 */

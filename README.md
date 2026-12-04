@@ -4,15 +4,15 @@
 
 从「确定分工」到「功能实现」把能自动化的自动化，人在关键闸门处把关。
 
-## 这个 M0 是什么
+## 现在能跑什么
 
-一个可运行的**编排骨架**，端到端跑通**一条单任务闭环**：
+一个可运行的**编排引擎**，端到端跑通**多任务闭环**：
 
 ```
-需求 → 分解(planner) → coding agent 写代码到独立分支 → 自动开 PR → 人审核 → 合入
+需求 → 分工(多任务+依赖) → 拓扑分波 → 逐波[真实 git 分支 + agent 写码 + commit + push + 开 PR] → 人审核合入
 ```
 
-默认 `mock` 模式，**零凭据、零网络即可跑**（`npm run dev`）。真实调用 Gitee / 模型的部分都留好了接口，M1 起逐步替换。
+`mock` 模式**零凭据、零网络即可跑**（`npm run dev`）。git 分支/commit 是真的，PR/推送/真模型/真 worker 因无凭据或未授权计费而走 DRY-RUN。真实调用都留好了接口。
 
 ## 快速开始
 
@@ -35,7 +35,9 @@ src/
     scheduler.ts        依赖拓扑分波 + 成环/悬空检测 + 失败向下传导（分工编排核心）
     planner.ts          需求分解（MockPlanner 分层链 + LLMPlanner 真模型，强制三段式）
   worker/
-    agentRunner.ts      coding agent 抽象（MockAgentRunner；M1 换 OpenHands/Codex headless）
+    agentRunner.ts      coding agent 抽象（MockAgentRunner；按门控切真 worker）
+    cliAgent.ts         真实 headless worker：claude / codex 适配器（含命令构造 + 探活）
+    dryrun.ts           免费 dry：打印将执行命令 + `--version` 探活，不调模型
   repo/
     provider.ts         RepoProvider 接口（平台抽象）+ PR 文案构造
     github.ts           GitHub 适配（fine-grained PAT，默认主战场）
@@ -56,7 +58,7 @@ src/
 ## 路线图
 
 - **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
-- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。待办：接真模型分解需求(LLMPlanner 代码已就绪，需授权计费调用)、接真 coding agent worker、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
+- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
 - **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
 
 ## 关键现实约束（诚实标注）

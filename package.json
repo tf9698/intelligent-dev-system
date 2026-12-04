@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "selftest": "tsx src/orchestrator/scheduler.selftest.ts",
+    "worker:dry": "tsx src/worker/dryrun.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
