@@ -7,6 +7,7 @@
 import { createPlanner } from "../orchestrator/planner";
 import { createGitClient } from "../repo/git";
 import { CliAgentRunner } from "./cliAgent";
+import { buildContextPack, estimateTokens } from "./contextPack";
 import { config } from "../config";
 
 async function main(): Promise<void> {
@@ -26,6 +27,10 @@ async function main(): Promise<void> {
   if (!git.isRepo()) throw new Error(`目标非 git 仓: ${config.git.targetPath}`);
   const { branch, dir } = git.createWorktree(task.id);
   console.log(`真实分支: ${branch}\nworktree : ${dir}`);
+
+  // 控成本预检：本次将内嵌的上下文规模（免费）
+  const ctx = buildContextPack(dir, task, config.worker.contextBudget);
+  console.log(`上下文包: ${ctx.chars} 字符 ≈ ${ctx.estTokens} tokens | scope=[${(task.scope || []).join(",")}] | model=${config.worker.model || "默认"}`);
 
   const runner = new CliAgentRunner(["Read", "Edit", "Write"]); // 去 Bash，降越权面
   const t0 = Date.now();

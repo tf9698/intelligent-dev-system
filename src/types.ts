@@ -28,6 +28,11 @@ export interface Task {
   acceptance: AcceptanceCriterion[];
   /** 依赖的其它任务 id（联调排序用）。 */
   dependsOn: string[];
+  /**
+   * 该任务允许触碰的文件/目录（相对仓库根）。用于：
+   * 1) 限定 worker 工作范围；2) 预取这些文件作为上下文，避免满仓探索（控 token）。
+   */
+  scope?: string[];
 }
 
 /** coding agent 一次执行的原始产物（不含分支，分支由 git 层拥有）。 */

@@ -56,6 +56,10 @@ export const config = {
   worker: {
     // headless coding agent：claude | codex（本机均已安装）。
     kind: (process.env.AGENT_WORKER || "claude") as "claude" | "codex",
+    // 可选：指定更便宜/更快的模型以降成本（留空=用 CLI 默认）。
+    model: process.env.WORKER_MODEL || "",
+    // 预取上下文包字符预算（控 token 的硬闸）。默认 12k 字符 ≈ ~3k tokens。
+    contextBudget: parseInt(process.env.WORKER_CONTEXT_BUDGET || "12000", 10),
     // 真 worker 默认关闭——只有 live + 显式计费开关同时满足才发模型请求。
     get real(): boolean {
       return (

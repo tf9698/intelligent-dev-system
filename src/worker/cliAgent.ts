@@ -5,10 +5,10 @@
  *  - run() 会发**计费模型请求**，因此上层用 config.worker.real(live+ALLOW_BILLED_AGENT_RUNS) 严格门控。
  *  - 本文件不主动触发 run()；dry 验证只调 buildInvocation + `--version`（免费）。
  */
-import { spawnSync } from "child_process";
-import { execFileSync } from "child_process";
+import { spawnSync, execFileSync } from "child_process";
 import { config } from "../config";
 import { AgentOutput, Task } from "../types";
+import { buildContextPack, ContextPack } from "./contextPack";
 
 export interface Invocation {
   command: string;
@@ -18,13 +18,20 @@ export interface Invocation {
   stdin: string;
 }
 
-function buildPrompt(task: Task): string {
+function buildPrompt(task: Task, ctx: ContextPack): string {
   const acc = task.acceptance.map((a) => `- ${a.text}${a.machineCheckable ? " (可机器验证)" : ""}`).join("\n");
+  const scope = (task.scope && task.scope.length)
+    ? `只在以下范围内新建/修改文件：${task.scope.join(", ")}。`
+    : "尽量把改动限制在最相关的目录内。";
   return (
-    `你在一个 git worktree 内工作，只允许修改当前目录文件，禁止切换分支或操作仓库外路径。\n` +
-    `请完成以下开发任务并尽量让改动可编译/可通过：\n` +
-    `【任务】${task.title}\n【详情】${task.detail}\n【验收标准】\n${acc}\n` +
-    `完成后简要说明你改了哪些文件。`
+    `你在一个 git worktree 内工作（当前目录即仓库根）。\n` +
+    `严格约束（为控成本）：\n` +
+    `- ${scope}\n` +
+    `- 禁止遍历/扫描整个仓库；禁止读取 node_modules、.git、锁文件、二进制。\n` +
+    `- 下面的"仓库结构 + 相关已有文件"已提供，能据此完成就不要再去 Read 额外文件。\n` +
+    `- 只创建/修改本任务必需的文件，保持最小改动。\n\n` +
+    `【任务】${task.title}\n【详情】${task.detail}\n【验收标准】\n${acc}\n\n` +
+    `${ctx.pack}\n\n完成后简述你改了哪些文件。`
   );
 }
 
@@ -32,30 +39,17 @@ function buildPrompt(task: Task): string {
 export function buildInvocation(
   task: Task,
   worktreeDir: string,
-  tools: string[] = ["Read", "Edit", "Write", "Bash"]
+  tools: string[] = ["Read", "Edit", "Write"],
+  ctx?: ContextPack
 ): Invocation {
-  const stdin = buildPrompt(task);
+  const pack = ctx || buildContextPack(worktreeDir, task, config.worker.contextBudget);
+  const stdin = buildPrompt(task, pack);
   if (config.worker.kind === "codex") {
-    return {
-      command: "codex",
-      args: ["exec", "--full-auto", "-C", worktreeDir],
-      cwd: worktreeDir,
-      stdin,
-    };
+    return { command: "codex", args: ["exec", "--full-auto", "-C", worktreeDir], cwd: worktreeDir, stdin };
   }
-  return {
-    command: "claude",
-    args: [
-      "-p",
-      "--output-format",
-      "json",
-      "--allowedTools",
-      ...tools,
-      "--dangerously-skip-permissions",
-    ],
-    cwd: worktreeDir,
-    stdin,
-  };
+  const args = ["-p", "--output-format", "json", "--allowedTools", ...tools, "--dangerously-skip-permissions"];
+  if (config.worker.model) args.splice(1, 0, "--model", config.worker.model); // claude -p --model X ...
+  return { command: "claude", args, cwd: worktreeDir, stdin };
 }
 
 /** 探活：跑 `<cli> --version`（免费），确认 worker 二进制可用。 */

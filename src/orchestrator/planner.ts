@@ -19,12 +19,14 @@ class MockPlanner implements Planner {
       id: string,
       title: string,
       dependsOn: string[],
-      machineCheckableText: string
+      machineCheckableText: string,
+      scope: string[]
     ): Task => ({
       id,
       title,
       detail: `[${topic}] ${title}`,
       dependsOn,
+      scope,
       acceptance: [
         { id: `${id}-ac1`, text: machineCheckableText, machineCheckable: true },
         { id: `${id}-ac2`, text: "CI 通过", machineCheckable: true },
@@ -32,10 +34,10 @@ class MockPlanner implements Planner {
       ],
     });
     return [
-      mk("T1", "定义数据模型与接口契约", [], "接口与类型定义编译通过"),
-      mk("T2", "实现核心业务逻辑", ["T1"], "单元测试通过"),
-      mk("T3", "编写使用文档", ["T1"], "文档链接可达"), // 与 T2 并行(同依赖 T1)
-      mk("T4", "补集成测试并合入主干", ["T2", "T3"], "集成测试全绿"),
+      mk("T1", "定义数据模型与接口契约", [], "接口与类型定义编译通过", ["src/report"]),
+      mk("T2", "实现核心业务逻辑", ["T1"], "单元测试通过", ["src/report"]),
+      mk("T3", "编写使用文档", ["T1"], "文档链接可达", ["docs"]), // 与 T2 并行(同依赖 T1)
+      mk("T4", "补集成测试并合入主干", ["T2", "T3"], "集成测试全绿", ["src/report"]),
     ];
   }
 }
@@ -59,6 +61,7 @@ function normalizeTask(raw: any): Task {
     title: String(raw?.title ?? ""),
     detail: String(raw?.detail ?? ""),
     dependsOn: Array.isArray(raw?.dependsOn) ? raw.dependsOn.map(String) : [],
+    scope: Array.isArray(raw?.scope) ? raw.scope.map(String) : [],
     acceptance,
   };
 }
@@ -69,7 +72,8 @@ class LLMPlanner implements Planner {
     const { baseUrl, apiKey, model } = config.llm;
     const system =
       "你是研发任务编排器。把需求拆成可独立验证的子任务。" +
-      '严格只输出 JSON: {"tasks":[{"id","title","detail","dependsOn":[],"acceptance":[{"id","text","machineCheckable":true|false}]}]}。' +
+      '严格只输出 JSON: {"tasks":[{"id","title","detail","dependsOn":[],"scope":["src/..."],"acceptance":[{"id","text","machineCheckable":true|false}]}]}。' +
+      "scope=该任务预计触碰的目录/文件(用于限定 worker 工作范围、控上下文)。" +
       "每个任务至少 1 条 machineCheckable=true 的验收标准；" +
       "若需求缺少可机器验证的要素，先产出一个‘澄清’任务而非硬编实现。";
     const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {

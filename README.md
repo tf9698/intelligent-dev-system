@@ -59,6 +59,16 @@ src/
 
 - **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
 - **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
+
+## 成本控制（已接线）
+
+worker 真调模型按 token 计费，首次实测：**单任务 claude ≈ $2.17 / 37万 input tokens**（大头是满仓探索）。已加三道闸：
+
+1. **scoped 上下文包**（`worker/contextPack.ts`）：编排引擎预取仓库浅层 outline + `scope` 内已有文件直接喂入，prompt 明确"禁止扫描全仓/读 node_modules"。实测把喂入上下文压到 **≈473 tokens**（vs 让 agent 自己满仓读）。
+2. **per-task `scope`**：planner 产出每个任务的触碰范围，同时用于限域与预取。
+3. **`WORKER_MODEL` 覆盖**：可切更便宜的模型；`WORKER_CONTEXT_BUDGET` 控上下文预算。
+
+> 注：API input tokens 仍随 agent 多轮历史累加，最终成本以真跑实测为准（需逐项授权计费）。
 - **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
 
 ## 关键现实约束（诚实标注）
