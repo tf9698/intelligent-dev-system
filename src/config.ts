@@ -53,6 +53,14 @@ export const config = {
     remoteName: process.env.GIT_REMOTE || "origin",
   },
 
+  store: {
+    // 持久化驱动：sqlite（默认，零依赖真持久化）| memory（进程内，重启即失）| postgres（需服务）
+    driver: (process.env.STORE || "sqlite") as "sqlite" | "memory" | "postgres",
+    path: process.env.STORE_PATH || "state/dev.db",
+    // postgres 连接串（driver=postgres 时用；本机当前无 PG 服务，留作未来）
+    pgUrl: process.env.PG_URL || "",
+  },
+
   worker: {
     // headless coding agent：claude | codex（本机均已安装）。
     kind: (process.env.AGENT_WORKER || "claude") as "claude" | "codex",

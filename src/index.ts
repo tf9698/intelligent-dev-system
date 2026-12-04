@@ -12,7 +12,7 @@ import { topoWaves, downstreamOf } from "./orchestrator/scheduler";
 import { createAgentRunner } from "./worker/agentRunner";
 import { createRepoProvider } from "./repo";
 import { createGitClient } from "./repo/git";
-import { MemoryStore } from "./store/memory";
+import { createStore } from "./store";
 import { AgentResult, TaskRecord, TaskState } from "./types";
 
 function hr(t: string): void {
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
   const runner = createAgentRunner();
   const provider = createRepoProvider();
   const git = createGitClient();
-  const store = new MemoryStore();
+  const store = createStore();
 
   if (!git.isRepo()) throw new Error(`目标仓库不是 git 仓: ${config.git.targetPath}（先 git init）`);
   console.log(`git 目标 = ${config.git.targetPath} | 基线 = ${git.baseBranch()} | live凭据 = ${providerConfigured() ? "已配置" : "DRY-RUN"}`);
@@ -56,7 +56,11 @@ async function main(): Promise<void> {
   const blocked = new Set<string>(cyclic);
   if (cyclic.length) {
     console.log(`  ⚠ 成环/悬空依赖，标记 BLOCKED: ${cyclic.join(", ")}`);
-    cyclic.forEach((id) => advance(byId.get(id)!, TaskState.BLOCKED, "依赖无法满足"));
+    cyclic.forEach((id) => {
+      const rr = byId.get(id)!;
+      advance(rr, TaskState.BLOCKED, "依赖无法满足");
+      store.save(rr);
+    });
   }
 
   // 3) 逐波执行：每任务独立 git 分支 + agent 写码 + commit + push + 开 PR + (mock)审核合入
@@ -79,6 +83,7 @@ async function main(): Promise<void> {
       if (!out.selfTestPassed || !sha) {
         advance(r, TaskState.BLOCKED, "自测失败/无改动");
         blocked.add(t.id);
+        store.save(r);
         console.log(`  ${t.id}: ❌ BLOCKED (${out.selfTestPassed ? "无改动" : "自测失败"})`);
         continue;
       }
@@ -87,6 +92,7 @@ async function main(): Promise<void> {
       r.prNumber = pr.number;
       r.prUrl = pr.webUrl;
       advance(r, TaskState.MERGED, "人审核通过并合入(mock)");
+      store.save(r);
       console.log(`  ${t.id}: ✅ ${branch.slice(0, 22)}… commit ${sha.slice(0, 7)} PR#${pr.number} → MERGED`);
     }
 
@@ -95,7 +101,10 @@ async function main(): Promise<void> {
       const down = downstreamOf(tasks, blocked);
       down.forEach((id) => {
         const rr = byId.get(id)!;
-        if (rr.state !== TaskState.BLOCKED && rr.state !== TaskState.MERGED) advance(rr, TaskState.BLOCKED, "上游失败");
+        if (rr.state !== TaskState.BLOCKED && rr.state !== TaskState.MERGED) {
+          advance(rr, TaskState.BLOCKED, "上游失败");
+          store.save(rr);
+        }
       });
     }
   }
@@ -106,7 +115,19 @@ async function main(): Promise<void> {
     console.log(`  ${r.task.id}: ${r.state}  (${r.history.map((h) => h.state).join(">")})`);
   }
   const merged = store.all().filter((r) => r.state === TaskState.MERGED).length;
-  console.log(`\n分工 4 → 合入 ${merged} | BLOCKED ${store.all().filter((r) => r.state === TaskState.BLOCKED).length}`);
+  console.log(`\n分工 ${tasks.length} → 合入 ${merged} | BLOCKED ${store.all().filter((r) => r.state === TaskState.BLOCKED).length}`);
+
+  // 持久化本次编排元信息（跨进程可查）
+  const runId = `run-${Date.now().toString(36)}`;
+  store.saveRun({
+    id: runId,
+    requirement,
+    waves: waves.map((w) => w.map((t) => t.id)),
+    totalCostUsd: records.reduce((s, r) => s + (r.result?.costUsd || 0), 0),
+    startedAt: new Date().toISOString(),
+  });
+  console.log(`已持久化到 ${config.store.driver}: run=${runId} | 任务 ${tasks.length} | store 文件 ${config.store.path}`);
+  store.close();
   console.log(
     "\nM1 待办：MockPlanner→已就绪真 LLMPlanner(需授权计费调用)、MockAgentRunner→真 coding agent、" +
       "第3步审核→轮询真 PR 状态、store→Postgres、配远端 push+开真 PR。"

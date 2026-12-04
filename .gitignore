@@ -3,4 +3,4 @@ dist/
 .env
 *.log
 .worktrees/
-state/*.json
+state/

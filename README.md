@@ -45,7 +45,10 @@ src/
     git.ts              本地 git 集成：worktree 建分支 / commit / push（无远端 DRY-RUN）
     index.ts            provider 工厂（按 REPO_PROVIDER 选）
   store/
-    memory.ts           M0 内存 store；M1 换 Postgres
+    store.ts            Store 接口（任务/历史/编排元信息持久化抽象）
+    sqlite.ts           SQLite 实现（node:sqlite，零依赖真落盘，默认）
+    memory.ts           进程内实现（重启即失，可切换）
+    inspect.ts          跨进程读回持久化状态（验证落盘）
   live.ts               接 GitHub 真仓：只读连通校验 + 推送 agent 分支 + 开真 PR（不回显 token）
   index.ts              闭环入口
 ```
@@ -59,7 +62,7 @@ src/
 ## 路线图
 
 - **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
-- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。
+- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。✅ **持久化已完成**：`Store` 抽象 + SQLite（`node:sqlite` 零依赖真落盘，跨进程读回验证通过）；Postgres 因需异步接口+本机无服务，列为后续。
 
 ## 成本控制（已接线）
 

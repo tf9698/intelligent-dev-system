@@ -1,11 +1,15 @@
 /**
- * M0 用内存 store 跑通闭环，避免一上来就依赖数据库服务。
- * M1 换成 Postgres（Prisma），持久化任务状态机 + 审计历史。
+ * 进程内 store（重启即失）。实现 Store 接口，便于与 SqliteStore 互换。
  */
 import { TaskRecord } from "../types";
+import { RunMeta, Store } from "./store";
 
-export class MemoryStore {
+export class MemoryStore implements Store {
+  readonly driver = "memory";
   private records = new Map<string, TaskRecord>();
+  private runs = new Map<string, RunMeta>();
+
+  init(): void {}
   save(r: TaskRecord): void {
     this.records.set(r.task.id, r);
   }
@@ -15,4 +19,11 @@ export class MemoryStore {
   all(): TaskRecord[] {
     return [...this.records.values()];
   }
+  saveRun(run: RunMeta): void {
+    this.runs.set(run.id, run);
+  }
+  getRun(id: string): RunMeta | undefined {
+    return this.runs.get(id);
+  }
+  close(): void {}
 }
