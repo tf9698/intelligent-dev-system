@@ -29,7 +29,11 @@ function buildPrompt(task: Task): string {
 }
 
 /** 构造将执行的命令（不执行）。prompt 走 stdin；claude 用 cwd 锁目录，codex 用 -C。 */
-export function buildInvocation(task: Task, worktreeDir: string): Invocation {
+export function buildInvocation(
+  task: Task,
+  worktreeDir: string,
+  tools: string[] = ["Read", "Edit", "Write", "Bash"]
+): Invocation {
   const stdin = buildPrompt(task);
   if (config.worker.kind === "codex") {
     return {
@@ -46,10 +50,7 @@ export function buildInvocation(task: Task, worktreeDir: string): Invocation {
       "--output-format",
       "json",
       "--allowedTools",
-      "Read",
-      "Edit",
-      "Write",
-      "Bash",
+      ...tools,
       "--dangerously-skip-permissions",
     ],
     cwd: worktreeDir,
@@ -90,8 +91,9 @@ function changedFiles(dir: string): string[] {
 
 /** 计费调用。仅在门控满足时被 worker 工厂启用。 */
 export class CliAgentRunner {
+  constructor(private tools?: string[]) {}
   async run(task: Task, worktreeDir: string): Promise<AgentOutput> {
-    const { command, args, cwd, stdin } = buildInvocation(task, worktreeDir);
+    const { command, args, cwd, stdin } = buildInvocation(task, worktreeDir, this.tools);
     const started = Date.now();
     const res = spawnSync(command, args, {
       cwd,

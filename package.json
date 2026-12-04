@@ -7,6 +7,7 @@
     "dev": "tsx src/index.ts",
     "selftest": "tsx src/orchestrator/scheduler.selftest.ts",
     "worker:dry": "tsx src/worker/dryrun.ts",
+    "worker:pilot": "tsx src/worker/pilot.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
