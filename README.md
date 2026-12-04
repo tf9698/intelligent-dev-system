@@ -46,6 +46,7 @@ src/
     index.ts            provider 工厂（按 REPO_PROVIDER 选）
   store/
     memory.ts           M0 内存 store；M1 换 Postgres
+  live.ts               接 GitHub 真仓：只读连通校验 + 推送 agent 分支 + 开真 PR（不回显 token）
   index.ts              闭环入口
 ```
 
@@ -77,23 +78,29 @@ worker 真调模型按 token 计费，首次实测：**单任务 claude ≈ $2.1
 - "不挂现有项目、独立自建"→ 工具第一个试点对象是**它自身**（吃自己的狗粮），目标仓库通过 `GITHUB_REPO` 配置。
 - 本机算力（RTX 3050Ti/2GB）**不承担模型推理**，推理走 `LLM_BASE_URL` 代理；本地只跑编排 + worker 容器。
 
-## 接入 GitHub（M1）
+## 接 GitHub 真 PR（凭据你本人管，工具不回显 token）
 
-1. GitHub → Settings → Developer settings → **Fine-grained personal access token**，只授权这一个仓库的 `Pull requests: Read&Write`、`Issues: Read&Write`、`Contents: Read&Write`。**不要**用账号密码。
-2. 建空仓库（显示名可写「智能开发系统」，仓库名 `intelligent-dev-system`）。
-3. 配 `.env`：
+1. **建 PAT**：GitHub → Settings → Developer settings → **Fine-grained personal access token**
+   - Repository access：只选下面这一个仓库
+   - 权限：`Contents: Read and write`、`Pull requests: Read and write`（`Issues` 可选）
+   - **不要**用账号密码；token 过期设短一点
+2. **建空仓库**（不要勾选自动生成 README/.gitignore，保持真空，便于首次 push main）：仓库名 `intelligent-dev-system`，显示名可写「智能开发系统」。
+3. **自己填 `.env`**（助手不会读它）：
 
 ```bash
-cp .env.example .env   # 填 GITHUB_TOKEN / GITHUB_OWNER，RUN_MODE=live
+cp .env.example .env
+# 在 .env 里填： GITHUB_TOKEN=<你的PAT>  GITHUB_OWNER=<你的用户名>  RUN_MODE=live
 ```
 
-## 创建并推送到 GitHub
+4. **免费连通校验**（只读 GET，不写入不计费）：
 
 ```bash
-git init
-git add .
-git commit -m "chore: M0 编排引擎骨架（状态机 + RepoProvider + mock 闭环）"
-git remote add origin https://github.com/<你的用户名>/intelligent-dev-system.git
-git branch -M main
-git push -u origin main
+npm run verify:github
+```
+
+5. **推 agent 分支并开真 PR**（写你的账号，PR 需你人工审核合入，不 auto-merge）：
+
+```bash
+npm run live:pr              # 推最新 agent/* 分支；空仓会自动先 push main
+npm run live:pr agent/T1-xxx # 指定分支
 ```

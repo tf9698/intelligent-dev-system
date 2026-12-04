@@ -83,6 +83,34 @@ export class GitClient {
       /* 收尾失败不影响已建分支，忽略 */
     }
   }
+
+  /** 最新一次 agent/* 分支名（按提交时间倒序）。 */
+  latestAgentBranch(): string | undefined {
+    try {
+      const out = git(["branch", "--list", "agent/*", "--sort=-committerdate", "--format=%(refname:short)"]);
+      return out.split(/\r?\n/).filter(Boolean)[0];
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * 用一次性带 token 的 URL 推送指定分支（不把凭据写进 .git/config）。
+   * 对输出做 token 屏蔽，避免回显泄漏。返回是否成功。
+   */
+  pushRefWithToken(refspec: string, url: string, token: string): { ok: boolean; masked: string } {
+    try {
+      const raw = execFileSync("git", ["push", url, refspec], {
+        cwd: config.git.targetPath,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { ok: true, masked: (raw || "").split(token).join("***") };
+    } catch (e: any) {
+      const msg = String(e?.stderr || e?.message || e);
+      return { ok: false, masked: msg.split(token).join("***").slice(0, 400) };
+    }
+  }
 }
 
 export function createGitClient(): GitClient {
