@@ -120,6 +120,9 @@ button:disabled{opacity:.5;cursor:default}
 .btrack{flex:1;background:#20263400;border:1px solid var(--line);border-radius:4px;height:14px;overflow:hidden}
 .btrack i{display:block;height:100%;background:var(--accent)}
 .bval{width:60px;text-align:right;color:var(--muted)}
+.filterbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.fchip{padding:4px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;cursor:pointer;color:var(--muted);user-select:none}
+.fchip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 </style></head><body>
 <header>
   <h1>智能开发系统 · 编排看板</h1>
@@ -128,11 +131,13 @@ button:disabled{opacity:.5;cursor:default}
     <button id="btnRun">▶ 跑新需求</button>
     <button id="btnResume">⏭ 续跑 resume</button>
     <button id="btnSync">🔄 同步 PR</button>
+    <button id="btnPng">⬇ 导出图</button>
     <span id="act" style="font-size:12px;color:var(--muted)"></span>
   </div>
   <div class="chips" id="chips"></div>
 </header>
 <main>
+  <div class="filterbar" id="filterbar"></div>
   <div class="wrap"><svg id="g"></svg></div>
   <div class="legend" id="legend"></div>
   <table id="tbl"><thead><tr><th>任务</th><th>标题</th><th>状态</th><th>分支</th><th>commit</th><th>PR</th><th>成本$</th><th>tokens</th><th>turns</th><th>操作</th></tr></thead><tbody></tbody></table>
@@ -143,17 +148,23 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const COL={PLANNED:"#6b7280",IN_PROGRESS:"#3b82f6",REVIEW_PENDING:"#f59e0b",MERGED:"#22c55e",BLOCKED:"#ef4444",INTAKE:"#475569"};
 const NW=190,NH=64,GX=90,GY=34,PAD=24;
+let filter=null; // null=全部；否则为选中状态集合
 function pos(n){return{x:PAD+n.wave*(NW+GX),y:PAD+n.row*(NH+GY)};}
 async function tick(){
   let d;try{d=await (await fetch("/api/state")).json();}catch(e){document.getElementById("meta").textContent="读取失败:"+e;return;}
   if(!d.ok){document.getElementById("g").innerHTML="";document.querySelector("#tbl tbody").innerHTML="";document.getElementById("meta").textContent="store 错误:"+d.error;return;}
   if(!d.nodes.length){document.getElementById("g").innerHTML='<foreignObject width="100%" height="120"><div xmlns="http://www.w3.org/1999/xhtml" class="empty">库里暂无任务。先跑 <b>npm run dev "&lt;需求&gt;"</b>，再刷新本页。</div></foreignObject>';document.getElementById("meta").textContent="driver=sqlite · 0 任务";return;}
-  const maxX=Math.max(...d.nodes.map(n=>pos(n).x))+NW+PAD;
-  const maxY=Math.max(...d.nodes.map(n=>pos(n).y))+NH+PAD;
+  // 过滤栏（状态 chip，点击切换；filter=null 表示全部）
+  const states=["MERGED","REVIEW_PENDING","IN_PROGRESS","PLANNED","BLOCKED"].filter(s=>d.counts[s]);
+  document.getElementById("filterbar").innerHTML='<span class="fchip'+(filter===null?' on':'')+'" data-s="__all">全部 '+d.nodes.length+'</span>'+states.map(s=>'<span class="fchip'+(filter&&filter.has(s)?' on':'')+'" data-s="'+s+'">'+s+' '+d.counts[s]+'</span>').join("");
+  const visible = filter ? d.nodes.filter(n=>filter.has(n.state)) : d.nodes;
+  const visIds = new Set(visible.map(n=>n.id));
+  const maxX=visible.length?Math.max(...visible.map(n=>pos(n).x))+NW+PAD:NW+PAD;
+  const maxY=visible.length?Math.max(...visible.map(n=>pos(n).y))+NH+PAD:NH+PAD;
   const byId={};d.nodes.forEach(n=>byId[n.id]=n);
   let svg='<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3a4150"/></marker></defs>';
-  for(const e of d.edges){const a=byId[e.from],b=byId[e.to];if(!a||!b)continue;const pa=pos(a),pb=pos(b);svg+='<path class="edge" d="M'+(pa.x+NW)+','+(pa.y+NH/2)+' C'+(pa.x+NW+GX/2)+','+(pa.y+NH/2)+' '+(pb.x-GX/2)+','+(pb.y+NH/2)+' '+pb.x+','+(pb.y+NH/2)+'"/>';}
-  for(const n of d.nodes){const p=pos(n);const short=(n.id.indexOf("/")>=0?n.id.split("/")[1]:n.id);svg+='<g class="node"><title>'+esc(n.id)+'</title><rect x="'+p.x+'" y="'+p.y+'" width="'+NW+'" height="'+NH+'" rx="10" fill="'+(COL[n.state]||COL.PLANNED)+'"/>'
+  for(const e of d.edges){const a=byId[e.from],b=byId[e.to];if(!a||!b||!visIds.has(a.id)||!visIds.has(b.id))continue;const pa=pos(a),pb=pos(b);svg+='<path class="edge" d="M'+(pa.x+NW)+','+(pa.y+NH/2)+' C'+(pa.x+NW+GX/2)+','+(pa.y+NH/2)+' '+(pb.x-GX/2)+','+(pb.y+NH/2)+' '+pb.x+','+(pb.y+NH/2)+'"/>';}
+  for(const n of visible){const p=pos(n);const short=(n.id.indexOf("/")>=0?n.id.split("/")[1]:n.id);svg+='<g class="node"><title>'+esc(n.id)+'</title><rect x="'+p.x+'" y="'+p.y+'" width="'+NW+'" height="'+NH+'" rx="10" fill="'+(COL[n.state]||COL.PLANNED)+'"/>'
     +'<text class="id" x="'+(p.x+12)+'" y="'+(p.y+22)+'">'+esc(short)+'</text>'
     +'<text x="'+(p.x+12)+'" y="'+(p.y+40)+'">'+esc(n.title.slice(0,16))+'</text>'
     +'<text x="'+(p.x+12)+'" y="'+(p.y+55)+'" opacity=".85">'+n.state+'</text></g>';}
@@ -161,9 +172,9 @@ async function tick(){
   // chips
   const order=["MERGED","REVIEW_PENDING","IN_PROGRESS","PLANNED","BLOCKED"];
   document.getElementById("chips").innerHTML=order.filter(s=>d.counts[s]).map(s=>'<span class="chip"><b>'+d.counts[s]+'</b> '+s+'</span>').join("");
-  document.getElementById("meta").textContent="driver=sqlite · "+d.nodes.length+" 任务 · "+new Date().toLocaleTimeString();
+  document.getElementById("meta").textContent="driver=sqlite · "+d.nodes.length+" 任务"+(filter?"（过滤 "+visible.length+"）":"")+" · "+new Date().toLocaleTimeString();
   document.getElementById("legend").innerHTML=Object.keys(COL).filter(k=>k!=="INTAKE").map(k=>'<span><i class="dot" style="background:'+COL[k]+'"></i>'+k+'</span>').join("");
-  document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td><td><button class="rerun" data-id="'+esc(n.id)+'">重跑</button></td></tr>').join("");
+  document.querySelector("#tbl tbody").innerHTML=visible.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td><td><button class="rerun" data-id="'+esc(n.id)+'">重跑</button></td></tr>').join("");
   try{const rs=await (await fetch("/api/runs")).json();
     if(rs.ok&&rs.runs.length){
       document.querySelector("#runs tbody").innerHTML=rs.runs.map(r=>'<tr><td>'+esc(r.id)+'</td><td>'+esc(r.requirement)+'</td><td>'+(r.totalCostUsd!=null?r.totalCostUsd.toFixed(3):"-")+'</td><td>'+(r.totalInputTokens||0)+'</td><td>'+(r.totalOutputTokens||0)+'</td><td>'+esc((r.startedAt||"").replace("T"," ").slice(0,19))+'</td></tr>').join("");
@@ -186,6 +197,8 @@ async function act(path,body,btn,label){
 document.getElementById("btnRun").onclick=()=>{const q=prompt("输入需求（会分解成多任务并按依赖编排执行）：","给系统加一个导出 CSV 报告的功能");if(q)act("/api/run",{requirement:q},"btnRun","跑需求");};
 document.getElementById("btnResume").onclick=()=>act("/api/resume",{},"btnResume","续跑");
 document.getElementById("btnSync").onclick=async()=>{const el=document.getElementById("btnSync");const a=document.getElementById("act");el.disabled=true;a.textContent="同步 PR…";try{const j=await (await fetch("/api/sync",{method:"POST"})).json();a.textContent=j.ok?("同步：检查"+j.result.checked+" → merged "+j.result.merged+" / closed→BLOCKED "+j.result.blocked+" / 仍open "+j.result.stillOpen+(j.result.dryRun?" [DRY-RUN 无PAT]":"")):("同步失败:"+j.error);}catch(e){a.textContent="同步请求失败:"+e;}el.disabled=false;tick();};
+document.getElementById("filterbar").addEventListener("click",(ev)=>{const c=ev.target.closest(".fchip");if(!c)return;const s=c.dataset.s;if(s==="__all")filter=null;else{if(!filter)filter=new Set();filter.has(s)?filter.delete(s):filter.add(s);if(!filter.size)filter=null;}tick();});
+document.getElementById("btnPng").onclick=()=>{const svg=document.getElementById("g");const w=+svg.getAttribute("width")||800,h=+svg.getAttribute("height")||400;const clone=svg.cloneNode(true);clone.setAttribute("xmlns","http://www.w3.org/2000/svg");const xml=new XMLSerializer().serializeToString(clone);const img=new Image();img.onload=()=>{const cv=document.createElement("canvas");cv.width=w*2;cv.height=h*2;const ctx=cv.getContext("2d");ctx.fillStyle="#0f1115";ctx.fillRect(0,0,cv.width,cv.height);ctx.drawImage(img,0,0,cv.width,cv.height);const a=document.createElement("a");a.download="ids-graph.png";a.href=cv.toDataURL("image/png");a.click();};img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(xml);};
 document.getElementById("tbl").addEventListener("click",async(ev)=>{
   const b=ev.target.closest(".rerun");if(!b)return;
   const id=b.dataset.id;const a=document.getElementById("act");b.disabled=true;a.textContent="重跑 "+id+"…";
