@@ -1,6 +1,6 @@
 /**
  * 导出 CSV 报告功能的领域模型与接口契约。
- * 本模块只定义"数据长什么样"和"导出器对外契约"，不含具体 CSV 编码实现。
+ * 本模块定义报表数据、导出器契约及 CSV 编码实现。
  * 实现类只需满足 {@link CsvWriter} 接口，即可被上层调用方替换/测试。
  */
 
@@ -64,4 +64,32 @@ export interface CsvWriter {
 /** 未知/新增状态的兜底展示，避免导出器在枚举扩展后崩溃或漏显。 */
 export function stateLabel(state: TaskState): string {
   return state;
+}
+
+function escapeCsvField(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/** 按固定报表列导出任务快照，记录之间使用 CRLF。 */
+export function exportTasksToCsv(rows: readonly TaskRecord[]): string {
+  const lines = [REPORT_COLUMNS.map(({ header }) => escapeCsvField(header)).join(",")];
+
+  for (const { task, state, result, prNumber, prUrl } of rows) {
+    const row: ReportRow = {
+      taskId: task.id,
+      title: task.title,
+      state: stateLabel(state),
+      dependsOn: task.dependsOn.join(","),
+      branch: result?.branch ?? "",
+      commitSha: result?.commitSha ?? "",
+      prNumber: prNumber === undefined ? "" : String(prNumber),
+      prUrl: prUrl ?? "",
+      hasResult: String(result !== undefined),
+      selfTestPassed: result === undefined ? "" : String(result.selfTestPassed),
+      filesChanged: result?.filesChanged.join(",") ?? "",
+    };
+    lines.push(REPORT_COLUMNS.map(({ key }) => escapeCsvField(row[key])).join(","));
+  }
+
+  return lines.join("\r\n");
 }
