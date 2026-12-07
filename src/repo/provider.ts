@@ -28,6 +28,8 @@ export interface RepoProvider {
   getPullRequest(number: number): Promise<PullRequestRef>;
   /** 建 issue，用于登记需求 / 标记阻塞。 */
   createIssue(task: Task): Promise<IssueRef>;
+  /** 在 PR 上贴一条评论（如契约影响提醒）。 */
+  commentOnPullRequest(number: number, body: string): Promise<void>;
 }
 
 /** 两个 provider 共用的 PR 文案构造，避免重复。 */

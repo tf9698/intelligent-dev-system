@@ -70,4 +70,17 @@ export class GiteeProvider implements RepoProvider {
     const j = (await res.json()) as any;
     return { number: j.number, webUrl: j.html_url };
   }
+
+  async commentOnPullRequest(number: number, body: string): Promise<void> {
+    if (this.dry) {
+      this.log(`would POST /repos/${this.path()}/pulls/${number}/comments (${body.length} 字符)`);
+      return;
+    }
+    const res = await fetch(`${API}/repos/${this.path()}/pulls/${number}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ access_token: config.gitee.token, body }),
+    });
+    if (!res.ok) throw new Error(`Gitee PR 评论失败: ${res.status} ${await res.text()}`);
+  }
 }

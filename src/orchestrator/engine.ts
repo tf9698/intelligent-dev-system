@@ -5,7 +5,7 @@
  */
 import { advance } from "./stateMachine";
 import { topoWaves, downstreamOf } from "./scheduler";
-import { detectContractConflicts } from "./contractCheck";
+import { detectContractImpact } from "./contractCheck";
 import { AgentResult, TaskRecord, TaskState } from "../types";
 import type { AgentRunner } from "../worker/agentRunner";
 import type { RepoProvider } from "../repo/provider";
@@ -34,11 +34,10 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
     const pushed = git.push(branch);
     r.result = { ...out, branch, commitSha: sha, pushed } as AgentResult;
 
-    // 联调契约冲突检测：删掉了仍被引用的导出 → 破坏性变更，标 BLOCKED 交人工（纯新增不触发）
-    let conflictNote = "";
+    // 联调契约影响分级：breaking(删了仍被引用)→BLOCKED；notable(改签名且被引用)→PR 上提醒
+    let impact = { breaking: [], notable: [] } as ReturnType<typeof detectContractImpact>;
     try {
-      const conflicts = detectContractConflicts(dir, git.baseBranch(), out.filesChanged);
-      if (conflicts.length) conflictNote = conflicts.map((c) => `${c.file}: 移除仍被引用的导出[${c.removed.join(",")}]`).join("; ");
+      impact = detectContractImpact(dir, git.baseBranch(), out.filesChanged);
     } catch {
       /* 检测失败不阻断主流程 */
     }
@@ -49,8 +48,9 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
       store.save(r);
       return;
     }
-    if (conflictNote) {
-      advance(r, TaskState.BLOCKED, "契约冲突: " + conflictNote);
+    if (impact.breaking.length) {
+      const note = impact.breaking.map((c) => `${c.file}: 删除仍被引用的导出[${c.symbols.join(",")}]`).join("; ");
+      advance(r, TaskState.BLOCKED, "契约破坏: " + note);
       store.save(r);
       return;
     }
@@ -58,6 +58,15 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
     const pr = await provider.openPullRequest(r.task, r.result);
     r.prNumber = pr.number;
     r.prUrl = pr.webUrl;
+    // 非破坏但影响联调的签名变更 → 自动在 PR 贴提醒（失败不阻断）
+    if (impact.notable.length && pr.number) {
+      const lines = impact.notable.map((c) => `- \`${c.file}\`：签名变更且被引用 → ${c.symbols.join(", ")}`).join("\n");
+      try {
+        await provider.commentOnPullRequest(pr.number, `## ⚠ 契约影响提醒\n以下导出签名发生变化且仍被其它代码引用，请确认下游联调：\n${lines}`);
+      } catch {
+        /* 评论失败不影响主流程 */
+      }
+    }
     store.save(r); // 落库：即使此刻崩溃，resume 也能从 REVIEW_PENDING 续
   }
 

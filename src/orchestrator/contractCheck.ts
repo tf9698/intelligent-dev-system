@@ -42,6 +42,20 @@ export function removedExports(baseSrc: string, headSrc: string): string[] {
   return [...b].filter((n) => !h.has(n));
 }
 
+/** 取某导出符号的"声明行"文本(用于签名变化启发式比较)。 */
+function exportDeclLine(src: string, name: string): string {
+  for (const line of src.split(/\r?\n/)) {
+    if (new RegExp(`export\\s+(?:async\\s+)?(?:function|const|let|var|class|interface|type|enum)\\s+${name.replace(/[$]/g, "\\$")}\\b`).test(line)) return line.trim();
+  }
+  return "";
+}
+
+/** base 与 head 都有、但声明行不同 = 签名/定义发生变化的导出。 */
+export function changedExportSignatures(baseSrc: string, headSrc: string): string[] {
+  const both = [...listExports(baseSrc)].filter((n) => listExports(headSrc).has(n));
+  return both.filter((n) => exportDeclLine(baseSrc, n) !== exportDeclLine(headSrc, n));
+}
+
 /** 给定符号集合，返回在 src 中"引用"了它们(按标识符出现)的符号。 */
 export function referencedSymbols(src: string, symbols: string[]): string[] {
   return symbols.filter((s) => new RegExp(`\\b${s.replace(/[$]/g, "\\$")}\\b`).test(src));
@@ -117,4 +131,60 @@ export function detectContractConflicts(
     if (still.size) conflicts.push({ file, removed: [...still] });
   }
   return conflicts;
+}
+
+export interface ContractImpact {
+  breaking: { file: string; symbols: string[] }[]; // 删除且仍被引用 → 应 BLOCKED
+  notable: { file: string; symbols: string[] }[]; // 签名变更且被引用 → PR 上提醒
+}
+
+/**
+ * 契约影响分级：
+ * breaking = 删了仍被引用的导出；notable = 改了签名且被引用的导出。
+ * 仅在确有移除或签名变化时才扫消费者（省成本）。
+ */
+export function detectContractImpact(repoDir: string, baseRef: string, filesChanged: string[]): ContractImpact {
+  const fs = require("fs");
+  const removedByFile = new Map<string, string[]>();
+  const changedByFile = new Map<string, string[]>();
+  for (const file of filesChanged) {
+    const baseSrc = gitShow(repoDir, baseRef, file);
+    if (!baseSrc) continue; // 新增文件
+    let headSrc = "";
+    try {
+      headSrc = fs.readFileSync(`${repoDir}/${file}`, "utf8");
+    } catch {
+      continue;
+    }
+    const removed = removedExports(baseSrc, headSrc);
+    const changed = changedExportSignatures(baseSrc, headSrc);
+    if (removed.length) removedByFile.set(file, removed);
+    if (changed.length) changedByFile.set(file, changed);
+  }
+  const impact: ContractImpact = { breaking: [], notable: [] };
+  if (!removedByFile.size && !changedByFile.size) return impact;
+
+  const consumers = trackedTsFiles(repoDir)
+    .filter((p) => !removedByFile.has(p) && !changedByFile.has(p))
+    .map((p) => {
+      try {
+        return { p, src: fs.readFileSync(`${repoDir}/${p}`, "utf8") as string };
+      } catch {
+        return { p, src: "" };
+      }
+    });
+  const referencedBy = (syms: string[]) => {
+    const s = new Set<string>();
+    for (const c of consumers) for (const x of referencedSymbols(c.src, syms)) s.add(x);
+    return [...s];
+  };
+  for (const [file, removed] of removedByFile) {
+    const still = referencedBy(removed);
+    if (still.length) impact.breaking.push({ file, symbols: still });
+  }
+  for (const [file, changed] of changedByFile) {
+    const still = referencedBy(changed);
+    if (still.length) impact.notable.push({ file, symbols: still });
+  }
+  return impact;
 }

@@ -6,7 +6,7 @@ import { execFileSync } from "child_process";
 import * as os from "os";
 import * as fs from "fs";
 import * as path from "path";
-import { listExports, removedExports, referencedSymbols, detectContractConflicts } from "./contractCheck";
+import { listExports, removedExports, referencedSymbols, detectContractConflicts, changedExportSignatures, detectContractImpact } from "./contractCheck";
 
 let failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -73,6 +73,31 @@ try {
   assert(safe.length === 0, `删除未被引用的 bar 不误报 (实际 ${JSON.stringify(safe)})`);
 } catch (e) {
   assert(false, `集成测试异常: ${String((e as any)?.message || e).slice(0, 120)}`);
+}
+
+// 7) 签名变更检测（纯函数）
+assert(
+  changedExportSignatures("export function foo(a: number){}", "export function foo(a: number, b: string){}").includes("foo"),
+  "foo 参数增加 → 检出签名变更"
+);
+assert(changedExportSignatures("export function foo(a: number){}", "export function foo(a: number){}").length === 0, "签名未变 → 不误报");
+
+// 8) detectContractImpact 集成：改签名且被引用 → notable（非 breaking）
+try {
+  const dir2 = path.join(os.tmpdir(), "ids-ci-" + Date.now().toString(36));
+  fs.mkdirSync(dir2, { recursive: true });
+  const g2 = (args: string[]) => execFileSync("git", args, { cwd: dir2, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  g2(["init", "-q"]); g2(["config", "user.email", "t@t"]); g2(["config", "user.name", "t"]);
+  fs.writeFileSync(path.join(dir2, "mod.ts"), "export function foo(a: number){ return a; }\n");
+  fs.writeFileSync(path.join(dir2, "consumer.ts"), "import { foo } from './mod';\nfoo(1);\n");
+  g2(["add", "-A"]); g2(["commit", "-q", "-m", "base"]);
+  const base2 = g2(["rev-parse", "HEAD"]).trim();
+  fs.writeFileSync(path.join(dir2, "mod.ts"), "export function foo(a: number, b: number){ return a + b; }\n"); // 改签名，未删
+  const imp = detectContractImpact(dir2, base2, ["mod.ts"]);
+  assert(imp.breaking.length === 0, "未删导出 → breaking 为空");
+  assert(imp.notable.length === 1 && imp.notable[0].symbols.includes("foo"), `改签名且被引用 → notable=[foo] (实际 ${JSON.stringify(imp.notable)})`);
+} catch (e) {
+  assert(false, `impact 集成异常: ${String((e as any)?.message || e).slice(0, 120)}`);
 }
 
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项失败`);
