@@ -17,6 +17,7 @@
     "store:inspect": "tsx src/store/inspect.ts",
     "resume": "tsx src/orchestrator/resume.ts",
     "sync:prs": "tsx src/orchestrator/poller.ts",
+    "sync:watch": "tsx src/orchestrator/watch.ts",
     "probe:llm": "tsx src/llm/probe.ts",
     "decompose:probe": "tsx src/llm/decompose.probe.ts",
     "ui": "tsx src/ui/server.ts",
