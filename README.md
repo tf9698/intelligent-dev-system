@@ -78,7 +78,7 @@ src/
 ## 路线图
 
 - **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
-- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。✅ **持久化已完成**：`Store` 抽象 + SQLite（`node:sqlite` 零依赖真落盘，跨进程读回验证通过）；Postgres 因需异步接口+本机无服务，列为后续。✅ **真 worker 已实跑**（claude 降本 6.2x / codex 大陆路线，tsc 通过）。✅ **接 GitHub 真 PR + CI + 人合入 + 轮询回流端到端跑通**（PR#1/#2 真合入、sync 自动翻 MERGED/BLOCKED）。✅ **LLMPlanner 真分解验证通过**。待办（M3）：webhook 事件驱动、多人权限分工到人。✅ **联调契约冲突检测已完成**：删掉仍被引用的导出 → 该任务标 BLOCKED 交人工（纯新增不触发；含 git 集成自检，10 项断言全过）。
+- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。✅ **持久化已完成**：`Store` 抽象（异步）+ SQLite（`node:sqlite`）+ **Postgres（PG18，自动迁移，真验证跨进程读回）**；memory 可切换。✅ **真 worker 已实跑**（claude 降本 6.2x / codex 大陆路线，tsc 通过）。✅ **接 GitHub 真 PR + CI + 人合入 + 轮询回流端到端跑通**（PR#1/#2 真合入、sync 自动翻 MERGED/BLOCKED）。✅ **LLMPlanner 真分解验证通过**。待办（M3）：webhook 事件驱动、多人权限分工到人。✅ **联调契约冲突检测已完成**：删掉仍被引用的导出 → 该任务标 BLOCKED 交人工（纯新增不触发；含 git 集成自检，10 项断言全过）。
 
 ## 成本控制（已接线）
 

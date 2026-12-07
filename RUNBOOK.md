@@ -13,7 +13,7 @@
 | GitHub 账号 + 已注册 SSH key | 推送（走 SSH-over-443） | 见 §2 |
 | zhisuaninfo 凭据（在 `~/.codex/auth.json`） | 模型推理（worker + 需求分解） | `npm run probe:llm` |
 
-> 本机无 Postgres → 持久化用 `node:sqlite`（零依赖）。claude 在大陆不可直连 → worker 默认 codex。
+> 持久化三选一：`STORE=sqlite`（默认，零依赖）/ `postgres`（本机 PG18，见 §3.1）/ `memory`（进程内）。claude 在大陆不可直连 → worker 默认 codex。
 
 ---
 
@@ -55,6 +55,15 @@ STORE=sqlite
 > **两道计费闸**：`ALLOW_BILLED_AGENT_RUNS`（worker 写码）和 `LLM_USE_CODEX_AUTH`（需求分解）。默认都关，只有显式开才花钱。token/key 只进 `.env`（已 gitignore），不进聊天/日志/git。
 
 ---
+
+## 3.1 用 Postgres（本机 PG18）
+```powershell
+# 1) 启动服务(管理员)：Start-Service postgresql-x64-18
+# 2) 建专用角色+库(用 psql -U postgres)：
+#    CREATE ROLE idsys LOGIN PASSWORD '...'; CREATE DATABASE idsys OWNER idsys;
+# 3) .env：STORE=postgres  PG_URL=postgres://idsys:...@127.0.0.1:5432/idsys
+```
+然后 `npm run dev "<需求>"` → 数据落 PG；`npm run store:inspect` 跨进程读回验证。建表由 `PostgresStore.init()` 自动迁移（幂等）。
 
 ## 4. 命令清单
 | 命令 | 作用 | 计费 |
