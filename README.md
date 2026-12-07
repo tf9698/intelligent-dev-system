@@ -40,8 +40,9 @@ src/
   orchestrator/
     stateMachine.ts     任务状态机（允许迁移 + 留痕）——系统脊柱
     scheduler.ts        依赖拓扑分波 + 成环/悬空检测 + 失败向下传导（分工编排核心）
-    engine.ts           共享执行引擎（单任务 PLANNED→合入；dev 与 resume 复用，每步落库）
+    engine.ts           共享执行引擎（单任务 PLANNED→合入 + runPending 续跑；dev/resume 复用，每步落库）
     resume.ts           从持久化库续跑未完成的任务（崩溃恢复）
+    resume.selftest.ts  崩溃恢复回归自检（全 mock：跳过/续跑/失败传导/幂等）
     planner.ts          需求分解（MockPlanner 分层链 + LLMPlanner 真模型，强制三段式）
   worker/
     agentRunner.ts      coding agent 抽象（MockAgentRunner；按门控切真 worker）

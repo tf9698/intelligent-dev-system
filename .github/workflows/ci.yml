@@ -18,7 +18,7 @@ jobs:
         run: npm ci
       - name: 类型检查（含 agent 产出的全部 src）
         run: npm run typecheck
-      - name: 调度器逻辑自检
-        run: npm run selftest
+      - name: 调度器 + 崩溃恢复 自检
+        run: npm test
       - name: 报告契约自检（若存在）
         run: npm run report:selftest --if-present

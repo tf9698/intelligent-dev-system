@@ -4,6 +4,7 @@
  * 每步推进后立即 store.save —— 崩溃可恢复（这正是持久化的意义）。
  */
 import { advance } from "./stateMachine";
+import { topoWaves, downstreamOf } from "./scheduler";
 import { AgentResult, TaskRecord, TaskState } from "../types";
 import type { AgentRunner } from "../worker/agentRunner";
 import type { RepoProvider } from "../repo/provider";
@@ -50,4 +51,61 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
     advance(r, TaskState.MERGED, "人审核通过并合入(mock)");
     store.save(r);
   }
+}
+
+export interface PendingSummary {
+  total: number;
+  wasPending: number;
+  merged: number;
+  blocked: number;
+}
+
+/**
+ * 续跑编排：从 store 读回任务，按依赖分波，只推进未到终态的任务。
+ * dev 首跑与 resume 续跑共用，保证行为一致、可回归测试。
+ */
+export async function runPending(store: Store, ctx: ExecCtx): Promise<PendingSummary> {
+  const records = store.all();
+  const tasks = records.map((r) => r.task);
+  const byId = new Map(records.map((r) => [r.task.id, r]));
+  const wasPending = records.filter(
+    (r) => r.state !== TaskState.MERGED && r.state !== TaskState.BLOCKED
+  ).length;
+
+  const { waves, cyclic } = topoWaves(tasks);
+  cyclic.forEach((id) => {
+    const rr = byId.get(id)!;
+    if (rr.state !== TaskState.BLOCKED && rr.state !== TaskState.MERGED) {
+      advance(rr, TaskState.BLOCKED, "依赖无法满足");
+      store.save(rr);
+    }
+  });
+
+  for (const wave of waves) {
+    for (const t of wave) {
+      const r = byId.get(t.id)!;
+      if (r.state === TaskState.MERGED || r.state === TaskState.BLOCKED) continue;
+      await executeRecord(r, ctx);
+    }
+    const failed = new Set(
+      store.all().filter((x) => x.state === TaskState.BLOCKED).map((x) => x.task.id)
+    );
+    if (failed.size) {
+      downstreamOf(tasks, failed).forEach((id) => {
+        const rr = byId.get(id)!;
+        if (rr.state !== TaskState.BLOCKED && rr.state !== TaskState.MERGED) {
+          advance(rr, TaskState.BLOCKED, "上游失败");
+          store.save(rr);
+        }
+      });
+    }
+  }
+
+  const final = store.all();
+  return {
+    total: final.length,
+    wasPending,
+    merged: final.filter((r) => r.state === TaskState.MERGED).length,
+    blocked: final.filter((r) => r.state === TaskState.BLOCKED).length,
+  };
 }
