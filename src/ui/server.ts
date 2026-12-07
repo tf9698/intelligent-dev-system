@@ -10,6 +10,7 @@ import { topoWaves } from "../orchestrator/scheduler";
 import { runOrchestration } from "../orchestrator/run";
 import { runPending, rerunTask, ExecCtx } from "../orchestrator/engine";
 import { syncFromPRs } from "../orchestrator/poller";
+import { verifySignature, parsePrEvent, applyPrEvent } from "../repo/webhook";
 import { createAgentRunner } from "../worker/agentRunner";
 import { createRepoProvider } from "../repo";
 import { createGitClient } from "../repo/git";
@@ -232,6 +233,14 @@ function readBody(req: any): Promise<any> {
   });
 }
 
+function readRaw(req: any): Promise<string> {
+  return new Promise((resolve) => {
+    let b = "";
+    req.on("data", (c: any) => (b += c));
+    req.on("end", () => resolve(b));
+  });
+}
+
 const server = createServer(async (req, res) => {
   const url = req.url || "/";
   const method = req.method || "GET";
@@ -321,6 +330,36 @@ const server = createServer(async (req, res) => {
       res.writeHead(500, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
     }
+  }
+
+  if (method === "POST" && url === "/webhook") {
+    const secret = process.env.WEBHOOK_SECRET || "";
+    if (!secret) {
+      res.writeHead(501, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "未配置 WEBHOOK_SECRET，拒绝接收" }));
+    }
+    const raw = await readRaw(req);
+    const sig = req.headers["x-hub-signature-256"] as string | undefined;
+    if (!verifySignature(raw, sig, secret)) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "签名校验失败" }));
+    }
+    let payload: any;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      payload = {};
+    }
+    const ev = parsePrEvent(payload);
+    if (!ev) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, ignored: true }));
+    }
+    const store = createStore();
+    const r = applyPrEvent(store, ev);
+    store.close();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ ok: true, ...r }));
   }
 
   if (url === "/api/state") {
