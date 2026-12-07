@@ -5,6 +5,7 @@
  */
 import { advance } from "./stateMachine";
 import { topoWaves, downstreamOf } from "./scheduler";
+import { detectContractConflicts } from "./contractCheck";
 import { AgentResult, TaskRecord, TaskState } from "../types";
 import type { AgentRunner } from "../worker/agentRunner";
 import type { RepoProvider } from "../repo/provider";
@@ -32,10 +33,24 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
     const sha = git.commitAll(dir, `feat(${r.task.id}): ${r.task.title} [agent]`);
     const pushed = git.push(branch);
     r.result = { ...out, branch, commitSha: sha, pushed } as AgentResult;
+
+    // 联调契约冲突检测：删掉了仍被引用的导出 → 破坏性变更，标 BLOCKED 交人工（纯新增不触发）
+    let conflictNote = "";
+    try {
+      const conflicts = detectContractConflicts(dir, git.baseBranch(), out.filesChanged);
+      if (conflicts.length) conflictNote = conflicts.map((c) => `${c.file}: 移除仍被引用的导出[${c.removed.join(",")}]`).join("; ");
+    } catch {
+      /* 检测失败不阻断主流程 */
+    }
     git.removeWorktree(dir);
 
     if (!out.selfTestPassed || !sha) {
       advance(r, TaskState.BLOCKED, "自测失败/无改动");
+      store.save(r);
+      return;
+    }
+    if (conflictNote) {
+      advance(r, TaskState.BLOCKED, "契约冲突: " + conflictNote);
       store.save(r);
       return;
     }
