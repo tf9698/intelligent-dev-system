@@ -1,6 +1,18 @@
 /** 读环境配置。无 dotenv 依赖，手动解析 .env 以免 M0 引入额外包。 */
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
+
+// 运行时从 codex 的 auth.json 取 zhisuaninfo key（仅当显式开启，且绝不打印值）。
+function readCodexAuthKey(): string {
+  try {
+    const p = path.join(os.homedir(), ".codex", "auth.json");
+    if (fs.existsSync(p)) return (JSON.parse(fs.readFileSync(p, "utf8")).OPENAI_API_KEY || "").trim();
+  } catch {
+    /* 读不到就算了 */
+  }
+  return "";
+}
 
 function loadDotEnv(): void {
   const p = path.resolve(process.cwd(), ".env");
@@ -39,8 +51,11 @@ export const config = {
   },
 
   llm: {
-    baseUrl: process.env.LLM_BASE_URL || "",
-    apiKey: process.env.LLM_API_KEY || "",
+    baseUrl: process.env.LLM_BASE_URL || "https://token.zhisuaninfo.com/v1",
+    // 优先 .env 的 LLM_API_KEY；否则仅当 LLM_USE_CODEX_AUTH=true 时复用 codex auth.json 的 key。
+    get apiKey(): string {
+      return process.env.LLM_API_KEY || (process.env.LLM_USE_CODEX_AUTH === "true" ? readCodexAuthKey() : "");
+    },
     model: process.env.LLM_MODEL || "",
     get configured(): boolean {
       return !!(this.baseUrl && this.apiKey && this.model);
