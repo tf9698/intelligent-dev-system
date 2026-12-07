@@ -45,7 +45,8 @@ export function buildInvocation(
   const pack = ctx || buildContextPack(worktreeDir, task, config.worker.contextBudget);
   const stdin = buildPrompt(task, pack);
   if (config.worker.kind === "codex") {
-    return { command: "codex", args: ["exec", "--full-auto", "-C", worktreeDir], cwd: worktreeDir, stdin };
+    // codex 0.164.0 无 --full-auto；用 workspace-write 沙箱(限本 worktree)+ approve-for-me 自动审批(不卡 TTY)
+    return { command: "codex", args: ["exec", "-C", worktreeDir, "-s", "workspace-write", "--approve-for-me", "--skip-git-repo-check"], cwd: worktreeDir, stdin };
   }
   const args = ["-p", "--output-format", "json", "--allowedTools", ...tools, "--dangerously-skip-permissions"];
   if (config.worker.model) args.splice(1, 0, "--model", config.worker.model); // claude -p --model X ...
