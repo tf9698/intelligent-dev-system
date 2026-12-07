@@ -27,6 +27,7 @@ npm run selftest                                # 调度器逻辑自检(分波/�
 AUTO_APPROVE=false npm run dev "某需求"   # 任务停在 REVIEW_PENDING 并落库
 npm run store:inspect                     # 另一进程读回，确认已落盘
 npm run resume                            # 从库里续跑未完成 → MERGED
+npm run ui                                # 本地看板 http://localhost:5178（读库画依赖图/状态/成本）
 ```
 
 会打印每一步和状态机迁移：`INTAKE -> PLANNED -> IN_PROGRESS -> REVIEW_PENDING -> MERGED`。
@@ -60,6 +61,8 @@ src/
     memory.ts           进程内实现（重启即失，可切换）
     inspect.ts          跨进程读回持久化状态（验证落盘）
   live.ts               接 GitHub 真仓：只读连通校验 + 推送 agent 分支 + 开真 PR（不回显 token）
+  ui/
+    server.ts           M2 本地看板：node:http+node:sqlite，渲染任务依赖图/状态/分支/PR/成本
   index.ts              闭环入口
 ```
 

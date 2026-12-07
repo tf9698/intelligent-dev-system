@@ -1,0 +1,164 @@
+/**
+ * M2 最简 Web UI：本地 HTTP 服务，读 SQLite store，渲染任务依赖图 + 状态/分支/PR/成本。
+ * 零第三方框架（node:http + node:sqlite），自包含 HTML（不依赖外网 CDN）。
+ * 跑法：npm run ui   然后开 http://localhost:5178
+ */
+import { createServer } from "http";
+import { config } from "../config";
+import { createStore } from "../store";
+import { topoWaves } from "../orchestrator/scheduler";
+import { TaskRecord } from "../types";
+
+const PORT = parseInt(process.env.PORT || "5178", 10);
+
+interface NodeView {
+  id: string;
+  title: string;
+  state: string;
+  dependsOn: string[];
+  scope: string[];
+  branch?: string;
+  commitSha?: string;
+  prNumber?: number;
+  prUrl?: string;
+  costUsd?: number;
+  inputTokens?: number;
+  turns?: number;
+  wave: number;
+  row: number;
+  history: string[];
+}
+
+function buildState(): { ok: boolean; nodes: NodeView[]; edges: { from: string; to: string }[]; counts: Record<string, number>; error?: string } {
+  let store;
+  try {
+    store = createStore();
+  } catch (e: any) {
+    return { ok: false, nodes: [], edges: [], counts: {}, error: String(e?.message || e) };
+  }
+  const records: TaskRecord[] = store.all();
+  store.close();
+  const tasks = records.map((r) => r.task);
+  const { waves } = topoWaves(tasks);
+  const waveOf = new Map<string, number>();
+  waves.forEach((w, i) => w.forEach((t) => waveOf.set(t.id, i)));
+
+  const nodes: NodeView[] = records.map((r) => ({
+    id: r.task.id,
+    title: r.task.title,
+    state: r.state,
+    dependsOn: r.task.dependsOn,
+    scope: r.task.scope || [],
+    branch: r.result?.branch,
+    commitSha: r.result?.commitSha,
+    prNumber: r.prNumber,
+    prUrl: r.prUrl,
+    costUsd: r.result?.costUsd,
+    inputTokens: r.result?.inputTokens,
+    turns: r.result?.turns,
+    wave: waveOf.get(r.task.id) ?? 0,
+    row: 0,
+    history: r.history.map((h) => h.state),
+  }));
+  // 行号：每波内按出现顺序
+  const perWaveCount = new Map<number, number>();
+  for (const n of nodes) {
+    const c = perWaveCount.get(n.wave) ?? 0;
+    n.row = c;
+    perWaveCount.set(n.wave, c + 1);
+  }
+  const edges: { from: string; to: string }[] = [];
+  for (const n of nodes) for (const d of n.dependsOn) edges.push({ from: d, to: n.id });
+  const counts: Record<string, number> = {};
+  for (const n of nodes) counts[n.state] = (counts[n.state] || 0) + 1;
+  return { ok: true, nodes, edges, counts };
+}
+
+const HTML = `<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能开发系统 · 编排看板</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--txt:#e6e8ec;--muted:#9aa3b2;
+--PLANNED:#6b7280;--IN_PROGRESS:#3b82f6;--REVIEW_PENDING:#f59e0b;--MERGED:#22c55e;--BLOCKED:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 -apple-system,Segoe UI,Roboto,"Microsoft YaHei",sans-serif}
+header{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:16px;margin:0;font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.chip{padding:4px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+.chip b{color:var(--txt)}
+main{padding:20px}
+.wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:16px}
+svg{display:block}
+.node{cursor:default}
+.node rect{stroke:#00000022;rx:10}
+.node text{fill:#fff;font-size:12px;pointer-events:none}
+.node .id{font-weight:700}
+.edge{stroke:#3a4150;stroke-width:1.5;fill:none;marker-end:url(#arr)}
+.legend{display:flex;gap:14px;margin:14px 0 0;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:13px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+.badge{padding:2px 8px;border-radius:6px;font-size:12px;color:#fff}
+a{color:#7dd3fc}
+.empty{color:var(--muted);padding:40px;text-align:center}
+</style></head><body>
+<header>
+  <h1>智能开发系统 · 编排看板</h1>
+  <span id="meta" style="color:var(--muted);font-size:12px"></span>
+  <div class="chips" id="chips"></div>
+</header>
+<main>
+  <div class="wrap"><svg id="g"></svg></div>
+  <div class="legend" id="legend"></div>
+  <table id="tbl"><thead><tr><th>任务</th><th>标题</th><th>状态</th><th>分支</th><th>commit</th><th>PR</th><th>成本$</th><th>tokens</th><th>turns</th></tr></thead><tbody></tbody></table>
+</main>
+<script>
+const COL={PLANNED:"#6b7280",IN_PROGRESS:"#3b82f6",REVIEW_PENDING:"#f59e0b",MERGED:"#22c55e",BLOCKED:"#ef4444",INTAKE:"#475569"};
+const NW=190,NH=64,GX=90,GY=34,PAD=24;
+function pos(n){return{x:PAD+n.wave*(NW+GX),y:PAD+n.row*(NH+GY)};}
+async function tick(){
+  let d;try{d=await (await fetch("/api/state")).json();}catch(e){document.getElementById("meta").textContent="读取失败:"+e;return;}
+  if(!d.ok){document.getElementById("g").innerHTML="";document.querySelector("#tbl tbody").innerHTML="";document.getElementById("meta").textContent="store 错误:"+d.error;return;}
+  if(!d.nodes.length){document.getElementById("g").innerHTML='<foreignObject width="100%" height="120"><div xmlns="http://www.w3.org/1999/xhtml" class="empty">库里暂无任务。先跑 <b>npm run dev "&lt;需求&gt;"</b>，再刷新本页。</div></foreignObject>';document.getElementById("meta").textContent="driver=sqlite · 0 任务";return;}
+  const maxX=Math.max(...d.nodes.map(n=>pos(n).x))+NW+PAD;
+  const maxY=Math.max(...d.nodes.map(n=>pos(n).y))+NH+PAD;
+  const byId={};d.nodes.forEach(n=>byId[n.id]=n);
+  let svg='<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3a4150"/></marker></defs>';
+  for(const e of d.edges){const a=byId[e.from],b=byId[e.to];if(!a||!b)continue;const pa=pos(a),pb=pos(b);svg+='<path class="edge" d="M'+(pa.x+NW)+','+(pa.y+NH/2)+' C'+(pa.x+NW+GX/2)+','+(pa.y+NH/2)+' '+(pb.x-GX/2)+','+(pb.y+NH/2)+' '+pb.x+','+(pb.y+NH/2)+'"/>';}
+  for(const n of d.nodes){const p=pos(n);svg+='<g class="node"><rect x="'+p.x+'" y="'+p.y+'" width="'+NW+'" height="'+NH+'" rx="10" fill="'+(COL[n.state]||COL.PLANNED)+'"/>'
+    +'<text class="id" x="'+(p.x+12)+'" y="'+(p.y+22)+'">'+n.id+'</text>'
+    +'<text x="'+(p.x+12)+'" y="'+(p.y+40)+'">'+esc(n.title.slice(0,16))+'</text>'
+    +'<text x="'+(p.x+12)+'" y="'+(p.y+55)+'" opacity=".85">'+n.state+'</text></g>';}
+  const g=document.getElementById("g");g.setAttribute("width",maxX);g.setAttribute("height",maxY);g.innerHTML=svg;
+  // chips
+  const order=["MERGED","REVIEW_PENDING","IN_PROGRESS","PLANNED","BLOCKED"];
+  document.getElementById("chips").innerHTML=order.filter(s=>d.counts[s]).map(s=>'<span class="chip"><b>'+d.counts[s]+'</b> '+s+'</span>').join("");
+  document.getElementById("meta").textContent="driver=sqlite · "+d.nodes.length+" 任务 · "+new Date().toLocaleTimeString();
+  document.getElementById("legend").innerHTML=Object.keys(COL).filter(k=>k!=="INTAKE").map(k=>'<span><i class="dot" style="background:'+COL[k]+'"></i>'+k+'</span>').join("");
+  document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+n.id+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td></tr>').join("");
+}
+function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+tick();setInterval(tick,3000);
+</script></body></html>`;
+
+const server = createServer(async (req, res) => {
+  const url = req.url || "/";
+  if (url === "/api/state") {
+    const data = buildState();
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(data));
+    return;
+  }
+  if (url === "/" || url.startsWith("/index")) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(HTML);
+    return;
+  }
+  res.writeHead(404);
+  res.end("not found");
+});
+
+server.listen(PORT, () => {
+  console.log(`智能开发系统 看板: http://localhost:${PORT}  (store=${config.store.driver}:${config.store.path})`);
+});
