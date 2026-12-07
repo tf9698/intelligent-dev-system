@@ -66,8 +66,8 @@ export const config = {
   autoApprove: (process.env.AUTO_APPROVE || "true") !== "false",
 
   worker: {
-    // headless coding agent：claude | codex（本机均已安装）。
-    kind: (process.env.AGENT_WORKER || "claude") as "claude" | "codex",
+    // headless coding agent：codex（默认，大陆可用）| claude（大陆可能不可用）。
+    kind: (process.env.AGENT_WORKER || "codex") as "claude" | "codex",
     // 可选：指定更便宜/更快的模型以降成本（留空=用 CLI 默认）。
     model: process.env.WORKER_MODEL || "",
     // 预取上下文包字符预算（控 token 的硬闸）。默认 12k 字符 ≈ ~3k tokens。
