@@ -14,9 +14,6 @@ async function main(): Promise<void> {
   const requirement = process.argv[2] || "给系统加一个导出 CSV 报告的功能";
   console.log(`=== worker 试点 (${config.worker.kind}) 单任务计费运行 ===`);
   console.log(`需求: ${requirement}`);
-  if (config.worker.kind !== "claude") {
-    console.log(`⚠ AGENT_WORKER=${config.worker.kind}，本试点预期 claude。如需切 worker 请设 AGENT_WORKER。`);
-  }
 
   // 分解（免费 mock），只取一个任务，严格限制计费调用次数 = 1
   const tasks = await createPlanner().decompose(requirement);
@@ -34,7 +31,7 @@ async function main(): Promise<void> {
 
   const runner = new CliAgentRunner(["Read", "Edit", "Write"]); // 去 Bash，降越权面
   const t0 = Date.now();
-  console.log(`调用 claude 中……（计费，请稍候）`);
+  console.log(`调用 ${config.worker.kind} 中……（计费，请稍候）`);
   const out = await runner.run(task, dir);
   console.log(`\n耗时: ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   console.log(`改动文件(${out.filesChanged.length}): ${out.filesChanged.join(", ") || "(无)"}`);
