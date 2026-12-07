@@ -63,5 +63,7 @@ export interface TaskRecord {
   result?: AgentResult;
   prNumber?: number;
   prUrl?: string;
+  /** 所属编排 run（多需求隔离用）。 */
+  runId?: string;
   history: Array<{ state: TaskState; at: string; note?: string }>;
 }

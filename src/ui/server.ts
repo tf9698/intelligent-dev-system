@@ -18,6 +18,7 @@ const PORT = parseInt(process.env.PORT || "5178", 10);
 
 interface NodeView {
   id: string;
+  runId?: string;
   title: string;
   state: string;
   dependsOn: string[];
@@ -50,6 +51,7 @@ function buildState(): { ok: boolean; nodes: NodeView[]; edges: { from: string; 
 
   const nodes: NodeView[] = records.map((r) => ({
     id: r.task.id,
+    runId: r.runId,
     title: r.task.title,
     state: r.state,
     dependsOn: r.task.dependsOn,
@@ -126,6 +128,8 @@ button:disabled{opacity:.5;cursor:default}
   <div class="wrap"><svg id="g"></svg></div>
   <div class="legend" id="legend"></div>
   <table id="tbl"><thead><tr><th>任务</th><th>标题</th><th>状态</th><th>分支</th><th>commit</th><th>PR</th><th>成本$</th><th>tokens</th><th>turns</th></tr></thead><tbody></tbody></table>
+  <h1 style="margin-top:26px;font-size:15px">历史 Run · 成本汇总</h1>
+  <table id="runs"><thead><tr><th>Run</th><th>需求</th><th>成本$</th><th>时间</th></tr></thead><tbody></tbody></table>
 </main>
 <script>
 const COL={PLANNED:"#6b7280",IN_PROGRESS:"#3b82f6",REVIEW_PENDING:"#f59e0b",MERGED:"#22c55e",BLOCKED:"#ef4444",INTAKE:"#475569"};
@@ -140,8 +144,8 @@ async function tick(){
   const byId={};d.nodes.forEach(n=>byId[n.id]=n);
   let svg='<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3a4150"/></marker></defs>';
   for(const e of d.edges){const a=byId[e.from],b=byId[e.to];if(!a||!b)continue;const pa=pos(a),pb=pos(b);svg+='<path class="edge" d="M'+(pa.x+NW)+','+(pa.y+NH/2)+' C'+(pa.x+NW+GX/2)+','+(pa.y+NH/2)+' '+(pb.x-GX/2)+','+(pb.y+NH/2)+' '+pb.x+','+(pb.y+NH/2)+'"/>';}
-  for(const n of d.nodes){const p=pos(n);svg+='<g class="node"><rect x="'+p.x+'" y="'+p.y+'" width="'+NW+'" height="'+NH+'" rx="10" fill="'+(COL[n.state]||COL.PLANNED)+'"/>'
-    +'<text class="id" x="'+(p.x+12)+'" y="'+(p.y+22)+'">'+n.id+'</text>'
+  for(const n of d.nodes){const p=pos(n);const short=(n.id.indexOf("/")>=0?n.id.split("/")[1]:n.id);svg+='<g class="node"><title>'+esc(n.id)+'</title><rect x="'+p.x+'" y="'+p.y+'" width="'+NW+'" height="'+NH+'" rx="10" fill="'+(COL[n.state]||COL.PLANNED)+'"/>'
+    +'<text class="id" x="'+(p.x+12)+'" y="'+(p.y+22)+'">'+esc(short)+'</text>'
     +'<text x="'+(p.x+12)+'" y="'+(p.y+40)+'">'+esc(n.title.slice(0,16))+'</text>'
     +'<text x="'+(p.x+12)+'" y="'+(p.y+55)+'" opacity=".85">'+n.state+'</text></g>';}
   const g=document.getElementById("g");g.setAttribute("width",maxX);g.setAttribute("height",maxY);g.innerHTML=svg;
@@ -150,7 +154,8 @@ async function tick(){
   document.getElementById("chips").innerHTML=order.filter(s=>d.counts[s]).map(s=>'<span class="chip"><b>'+d.counts[s]+'</b> '+s+'</span>').join("");
   document.getElementById("meta").textContent="driver=sqlite · "+d.nodes.length+" 任务 · "+new Date().toLocaleTimeString();
   document.getElementById("legend").innerHTML=Object.keys(COL).filter(k=>k!=="INTAKE").map(k=>'<span><i class="dot" style="background:'+COL[k]+'"></i>'+k+'</span>').join("");
-  document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+n.id+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td></tr>').join("");
+  document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td></tr>').join("");
+  try{const rs=await (await fetch("/api/runs")).json();document.querySelector("#runs tbody").innerHTML=(rs.ok&&rs.runs.length)?rs.runs.map(r=>'<tr><td>'+esc(r.id)+'</td><td>'+esc(r.requirement)+'</td><td>'+(r.totalCostUsd!=null?r.totalCostUsd.toFixed(3):"-")+'</td><td>'+esc((r.startedAt||"").replace("T"," ").slice(0,19))+'</td></tr>').join(""):'<tr><td colspan="4" style="color:var(--muted)">暂无 run 记录</td></tr>';}catch(e){}
 }
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 tick();setInterval(tick,3000);
@@ -204,10 +209,30 @@ const server = createServer(async (req, res) => {
     }
     try {
       const store = createStore();
-      const { summary } = await runOrchestration(requirement, buildCtx(store));
+      const { runId, records, summary } = await runOrchestration(requirement, buildCtx(store));
+      store.saveRun({
+        id: runId,
+        requirement,
+        waves: [],
+        totalCostUsd: records.reduce((s, r) => s + (r.result?.costUsd || 0), 0),
+        startedAt: new Date().toISOString(),
+      });
       store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ ok: true, summary }));
+      return res.end(JSON.stringify({ ok: true, runId, summary }));
+    } catch (e: any) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+    }
+  }
+
+  if (url === "/api/runs") {
+    try {
+      const store = createStore();
+      const runs = store.listRuns();
+      store.close();
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ ok: true, runs }));
     } catch (e: any) {
       res.writeHead(500, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));

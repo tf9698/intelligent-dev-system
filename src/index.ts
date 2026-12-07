@@ -9,7 +9,7 @@ import { config, providerConfigured } from "./config";
 import { advance } from "./orchestrator/stateMachine";
 import { topoWaves, downstreamOf } from "./orchestrator/scheduler";
 import { executeRecord } from "./orchestrator/engine";
-import { decomposeAndSave } from "./orchestrator/run";
+import { decomposeAndSave, newRunId } from "./orchestrator/run";
 import { createAgentRunner } from "./worker/agentRunner";
 import { createRepoProvider } from "./repo";
 import { createGitClient } from "./repo/git";
@@ -36,7 +36,8 @@ async function main(): Promise<void> {
 
   // 1) INTAKE -> PLANNED  (分工：多任务 + 依赖；与 UI 复用同一入口)
   hr("1. 需求分解（分工）");
-  const records = await decomposeAndSave(requirement, store);
+  const runId = newRunId();
+  const records = await decomposeAndSave(requirement, store, runId);
   const tasks = records.map((r) => r.task);
   const byId = new Map(records.map((r) => [r.task.id, r]));
   records.forEach((r) =>
@@ -96,7 +97,6 @@ async function main(): Promise<void> {
   console.log(`\n分工 ${tasks.length} → 合入 ${merged} | BLOCKED ${store.all().filter((r) => r.state === TaskState.BLOCKED).length}`);
 
   // 持久化本次编排元信息（跨进程可查）
-  const runId = `run-${Date.now().toString(36)}`;
   store.saveRun({
     id: runId,
     requirement,

@@ -33,26 +33,32 @@ export class SqliteStore implements Store {
         id TEXT PRIMARY KEY, requirement TEXT, waves TEXT, total_cost_usd REAL, started_at TEXT
       );
     `);
+    // 兼容旧库：补 run_id 列（已存在则忽略）
+    try {
+      this.db.exec(`ALTER TABLE tasks ADD COLUMN run_id TEXT`);
+    } catch {
+      /* 列已存在 */
+    }
   }
 
   save(r: TaskRecord): void {
     const t = r.task;
     this.db
       .prepare(
-        `INSERT INTO tasks(id,title,detail,state,depends_on,scope,acceptance,pr_number,branch,commit_sha,cost_usd,input_tokens,output_tokens,turns,updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO tasks(id,title,detail,state,depends_on,scope,acceptance,pr_number,branch,commit_sha,cost_usd,input_tokens,output_tokens,turns,updated_at,run_id)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET title=excluded.title,detail=excluded.detail,state=excluded.state,
            depends_on=excluded.depends_on,scope=excluded.scope,acceptance=excluded.acceptance,
            pr_number=excluded.pr_number,branch=excluded.branch,commit_sha=excluded.commit_sha,
            cost_usd=excluded.cost_usd,input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,
-           turns=excluded.turns,updated_at=excluded.updated_at`
+           turns=excluded.turns,updated_at=excluded.updated_at,run_id=excluded.run_id`
       )
       .run(
         t.id, t.title, t.detail, r.state,
         JSON.stringify(t.dependsOn), JSON.stringify(t.scope || []), JSON.stringify(t.acceptance),
         r.prNumber ?? null, r.result?.branch ?? null, r.result?.commitSha ?? null,
         r.result?.costUsd ?? null, r.result?.inputTokens ?? null, r.result?.outputTokens ?? null,
-        r.result?.turns ?? null, new Date().toISOString()
+        r.result?.turns ?? null, new Date().toISOString(), r.runId ?? null
       );
     this.db.prepare(`DELETE FROM history WHERE task_id=?`).run(t.id);
     const ins = this.db.prepare(`INSERT INTO history(task_id,state,at,note) VALUES(?,?,?,?)`);
@@ -93,10 +99,22 @@ export class SqliteStore implements Store {
         task,
         state: row.state as TaskState,
         prNumber: row.pr_number ?? undefined,
+        runId: row.run_id ?? undefined,
         result,
         history: hist.filter((h) => h.task_id === row.id).map((h) => ({ state: h.state, at: h.at, note: h.note ?? undefined })),
       };
     });
+  }
+
+  listRuns(): RunMeta[] {
+    const rows = this.db.prepare(`SELECT * FROM runs ORDER BY started_at DESC`).all() as any[];
+    return rows.map((row) => ({
+      id: row.id,
+      requirement: row.requirement,
+      waves: JSON.parse(row.waves),
+      totalCostUsd: row.total_cost_usd,
+      startedAt: row.started_at,
+    }));
   }
 
   saveRun(run: RunMeta): void {

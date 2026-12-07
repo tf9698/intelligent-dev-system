@@ -21,11 +21,12 @@ export interface AgentRunner {
 class MockAgentRunner implements AgentRunner {
   async run(task: Task, worktreeDir: string): Promise<AgentOutput> {
     fs.mkdirSync(worktreeDir, { recursive: true });
-    const outFile = path.join(worktreeDir, `gen_${task.id}.ts`);
+    const safe = task.id.replace(/[^\w.-]/g, "_"); // 命名空间 id 含 '/' 时净化，避免嵌套路径/非法符号
+    const outFile = path.join(worktreeDir, `gen_${safe}.ts`);
     const body =
       `// 由 MockAgentRunner 生成（占位，M1 换成真 coding agent）\n` +
       `// task: ${task.id} - ${task.title}\n` +
-      `export function impl_${task.id}(): string {\n` +
+      `export function impl_${safe}(): string {\n` +
       `  return "TODO: implement acceptance criteria";\n}\n`;
     fs.writeFileSync(outFile, body, "utf8");
     return {

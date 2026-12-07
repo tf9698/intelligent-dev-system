@@ -25,5 +25,8 @@ export class MemoryStore implements Store {
   getRun(id: string): RunMeta | undefined {
     return this.runs.get(id);
   }
+  listRuns(): RunMeta[] {
+    return [...this.runs.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }
   close(): void {}
 }

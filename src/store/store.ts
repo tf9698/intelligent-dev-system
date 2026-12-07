@@ -21,5 +21,6 @@ export interface Store {
   all(): TaskRecord[];
   saveRun(run: RunMeta): void;
   getRun(id: string): RunMeta | undefined;
+  listRuns(): RunMeta[];
   close(): void;
 }

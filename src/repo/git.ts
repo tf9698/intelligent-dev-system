@@ -50,8 +50,10 @@ export class GitClient {
   /** 从基线 HEAD 建一个独立 worktree + agent 分支。目录带时间戳，避免与历史残留冲突。 */
   createWorktree(taskId: string): { branch: string; dir: string } {
     const stamp = Date.now().toString(36);
-    const branch = `agent/${taskId}-${stamp}`;
-    const dir = path.resolve(config.git.targetPath, ".worktrees", `${taskId}-${stamp}`);
+    // 任务 id 可能含命名空间分隔符(如 r-xxx/T1)，落到路径/分支前净化
+    const safe = taskId.replace(/[^\w.-]/g, "_");
+    const branch = `agent/${safe}-${stamp}`;
+    const dir = path.resolve(config.git.targetPath, ".worktrees", `${safe}-${stamp}`);
     git(["worktree", "prune"]); // 只清理失效的旧 worktree 注册，不碰普通目录
     git(["worktree", "add", dir, "-b", branch, this.baseBranch()]);
     return { branch, dir };
