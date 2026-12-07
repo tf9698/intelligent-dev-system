@@ -76,7 +76,7 @@ src/
 ## 路线图
 
 - **M0（本骨架）**：状态机 + RepoProvider 抽象（GitHub 主/Gitee 备）+ 闭环跑通（mock）。
-- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。✅ **持久化已完成**：`Store` 抽象 + SQLite（`node:sqlite` 零依赖真落盘，跨进程读回验证通过）；Postgres 因需异步接口+本机无服务，列为后续。
+- **M1（进行中）**：✅ **git 集成已完成**——真实 worktree 建 `agent/*` 分支 + commit（无远端时 push DRY-RUN，隔离铁律已实测）。✅ **多任务分工 + 依赖编排已完成**——需求拆成带依赖的子任务、拓扑分波、逐波执行、失败向下传导 BLOCKED（调度器 selftest 全过）。✅ **真 worker 适配器已接**——claude/codex headless，含命令构造 + 免费探活（`npm run worker:dry`），但被 `ALLOW_BILLED_AGENT_RUNS` 硬闸挡住，未授权不触发计费。待办：授权后跑首个真 agent、PR 状态轮询回流、store→Postgres、配远端后开真 PR。✅ **持久化已完成**：`Store` 抽象 + SQLite（`node:sqlite` 零依赖真落盘，跨进程读回验证通过）；Postgres 因需异步接口+本机无服务，列为后续。✅ **真 worker 已实跑**（claude 降本 6.2x / codex 大陆路线，tsc 通过）。✅ **接 GitHub 真 PR + CI + 人合入 + 轮询回流端到端跑通**（PR#1/#2 真合入、sync 自动翻 MERGED/BLOCKED）。✅ **LLMPlanner 真分解验证通过**。待办（M3）：webhook 事件驱动、联调契约冲突检测、多人权限分工到人。
 
 ## 成本控制（已接线）
 
@@ -90,6 +90,12 @@ worker 真调模型按 token 计费，首次实测：**单任务 claude ≈ $2.1
 >
 > **成本可观测**：claude 解析 `--output-format json` 的 `total_cost_usd/usage`；codex（大陆默认 worker）解析 `--json` 的 `token_usage_record`（input/output/total tokens，经 `selftest:codex` 用真实事件结构验证）。codex 走词元，stdout 无 USD，故成本列对 codex 显示 token 数。
 - **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
+
+## 模型接入（大陆路线）
+
+- **worker**：codex（默认）→ 经 `~/.codex/config.toml` 的 custom provider 打到 `token.zhisuaninfo.com/v1`（gpt-6.1-sol），大陆可达、吃词元。
+- **需求分解 LLMPlanner**：复用同一 zhisuaninfo 凭据（`~/.codex/auth.json` 的 `OPENAI_API_KEY`，**opt-in**：仅当 `LLM_USE_CODEX_AUTH=true` 才读，绝不打印 key）。`probe:llm` 免费只读列模型；`decompose:probe` 真分解验证通过（gpt-6.2-sol，产出带依赖 DAG + scope + 机器可验证验收标准的任务）。
+- claude 在大陆不可直连，故不作默认。
 
 ## 关键现实约束（诚实标注）
 
