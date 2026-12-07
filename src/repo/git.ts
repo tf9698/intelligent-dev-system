@@ -68,8 +68,19 @@ export class GitClient {
     return git(["rev-parse", "HEAD"], dir);
   }
 
-  /** 推分支到远端；无远端则 DRY-RUN，返回 false。 */
+  /** 推分支到远端；live+GitHub token 时用一次性带 token 的 URL 真推；无远端则 DRY-RUN。 */
   push(branch: string): boolean {
+    const { token, owner, repo } = config.github;
+    if (config.runMode === "live" && config.provider === "github" && token && owner && repo) {
+      const url = `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
+      const r = this.pushRefWithToken(`${branch}:${branch}`, url, token);
+      if (!r.ok) {
+        console.log(`  [git] push ${branch} 失败: ${r.masked.slice(0, 120)}`);
+        return false;
+      }
+      console.log(`  [git] pushed ${branch} (live)`);
+      return true;
+    }
     if (!this.hasRemote()) {
       console.log(`  [git:DRY-RUN] would push ${config.git.remoteName} ${branch}`);
       return false;
