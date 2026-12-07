@@ -100,6 +100,7 @@ worker 真调模型按 token 计费，首次实测：**单任务 claude ≈ $2.1
 ## 关键现实约束（诚实标注）
 
 - Gitee 的 webhook 面比 GitHub 薄，事件驱动不稳时**用轮询 PR 状态兜底**（见 `gitee.ts` 的 `getPullRequest`）。GitHub 为默认主战场，Gitee 作第二适配。
+- **大陆网络实测**：`api.github.com` 可达，但 `github.com:443` 的 git-over-HTTPS 常被 reset。可靠通道 = **SSH over 443**：`git remote add origin ssh://git@ssh.github.com:443/<owner>/<repo>.git`（账号里需有 SSH key）。引擎 `git.push` 与 `live:pr` 已优先走 `origin`；PR 创建/轮询走 `api.github.com`（可达）。
 - "不挂现有项目、独立自建"→ 工具第一个试点对象是**它自身**（吃自己的狗粮），目标仓库通过 `GITHUB_REPO` 配置。
 - 本机算力（RTX 3050Ti/2GB）**不承担模型推理**，推理走 `LLM_BASE_URL` 代理；本地只跑编排 + worker 容器。
 

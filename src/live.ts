@@ -84,17 +84,24 @@ async function pr(ownerRepoArg?: string): Promise<void> {
   const branch = process.argv[4] || git.latestAgentBranch();
   if (!branch) throw new Error("没有可推送的 agent/* 分支（先跑 worker:pilot）");
 
-  // GCM 推送 URL（无 token 也走系统凭据）
-  const url = hasToken()
-    ? `https://x-access-token:${config.github.token}@github.com/${owner}/${repo}.git`
-    : `https://github.com/${owner}/${repo}.git`;
-
   console.log(`\n将推送: branch=${branch}`);
-  const mainPush = pushGcm(url, "main:main");
-  console.log(`  push main: ${mainPush.ok ? "OK" : "跳过/已存在或需非空"}`);
-  const brPush = pushGcm(url, `${branch}:${branch}`);
-  if (!brPush.ok) throw new Error(`push ${branch} 失败: ${brPush.out.slice(0, 300)}`);
-  console.log(`  push ${branch}: OK`);
+  if (git.hasRemote()) {
+    // 优先 origin（推荐 SSH over 443，避开大陆 github.com 被 reset）
+    const mp = pushGcm(config.git.remoteName, "main:main");
+    console.log(`  push main(${config.git.remoteName}): ${mp.ok ? "OK" : "跳过/已存在"}`);
+    const bp = pushGcm(config.git.remoteName, `${branch}:${branch}`);
+    if (!bp.ok) throw new Error(`push ${branch} 失败: ${bp.out.slice(0, 300)}`);
+    console.log(`  push ${branch}(${config.git.remoteName}): OK`);
+  } else {
+    const url = hasToken()
+      ? `https://x-access-token:${config.github.token}@github.com/${owner}/${repo}.git`
+      : `https://github.com/${owner}/${repo}.git`;
+    const mainPush = pushGcm(url, "main:main");
+    console.log(`  push main: ${mainPush.ok ? "OK" : "跳过/已存在或需非空"}`);
+    const brPush = pushGcm(url, `${branch}:${branch}`);
+    if (!brPush.ok) throw new Error(`push ${branch} 失败: ${brPush.out.slice(0, 300)}`);
+    console.log(`  push ${branch}: OK`);
+  }
 
   if (hasToken()) {
     const provider = createRepoProvider();

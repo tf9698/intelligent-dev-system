@@ -68,8 +68,20 @@ export class GitClient {
     return git(["rev-parse", "HEAD"], dir);
   }
 
-  /** 推分支到远端；live+GitHub token 时用一次性带 token 的 URL 真推；无远端则 DRY-RUN。 */
+  /** 推分支到远端。优先 origin（可配 SSH over 443，大陆稳）；其次 live+token 的 github.com URL；否则 DRY-RUN。 */
   push(branch: string): boolean {
+    // 1) 已配 origin（推荐 SSH over 443，避开 github.com 被 reset）→ 直接走它
+    if (this.hasRemote()) {
+      try {
+        git(["push", "-u", config.git.remoteName, branch]);
+        console.log(`  [git] pushed ${branch} via ${config.git.remoteName}`);
+        return true;
+      } catch (e: any) {
+        console.log(`  [git] origin push 失败: ${String(e?.stderr || e).slice(0, 120)}`);
+        // 继续尝试 token URL 兜底
+      }
+    }
+    // 2) 无 origin 或 origin 失败：live+GitHub token 时用一次性带 token 的 URL
     const { token, owner, repo } = config.github;
     if (config.runMode === "live" && config.provider === "github" && token && owner && repo) {
       const url = `https://x-access-token:${token}@github.com/${owner}/${repo}.git`;
@@ -78,15 +90,11 @@ export class GitClient {
         console.log(`  [git] push ${branch} 失败: ${r.masked.slice(0, 120)}`);
         return false;
       }
-      console.log(`  [git] pushed ${branch} (live)`);
+      console.log(`  [git] pushed ${branch} (token URL)`);
       return true;
     }
-    if (!this.hasRemote()) {
-      console.log(`  [git:DRY-RUN] would push ${config.git.remoteName} ${branch}`);
-      return false;
-    }
-    git(["push", "-u", config.git.remoteName, branch]);
-    return true;
+    console.log(`  [git:DRY-RUN] would push ${config.git.remoteName} ${branch}`);
+    return false;
   }
 
   removeWorktree(dir: string): void {
