@@ -114,6 +114,12 @@ a{color:#7dd3fc}
 button{background:#232836;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
 button:hover{background:#2c3342}
 button:disabled{opacity:.5;cursor:default}
+.bars{display:flex;flex-direction:column;gap:4px;margin:6px 0 12px}
+.barrow{display:flex;align-items:center;gap:8px;font-size:12px}
+.blab{width:90px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btrack{flex:1;background:#20263400;border:1px solid var(--line);border-radius:4px;height:14px;overflow:hidden}
+.btrack i{display:block;height:100%;background:var(--accent)}
+.bval{width:60px;text-align:right;color:var(--muted)}
 </style></head><body>
 <header>
   <h1>智能开发系统 · 编排看板</h1>
@@ -130,8 +136,9 @@ button:disabled{opacity:.5;cursor:default}
   <div class="wrap"><svg id="g"></svg></div>
   <div class="legend" id="legend"></div>
   <table id="tbl"><thead><tr><th>任务</th><th>标题</th><th>状态</th><th>分支</th><th>commit</th><th>PR</th><th>成本$</th><th>tokens</th><th>turns</th><th>操作</th></tr></thead><tbody></tbody></table>
-  <h1 style="margin-top:26px;font-size:15px">历史 Run · 成本汇总</h1>
-  <table id="runs"><thead><tr><th>Run</th><th>需求</th><th>成本$</th><th>时间</th></tr></thead><tbody></tbody></table>
+  <h1 style="margin-top:26px;font-size:15px">历史 Run · 成本/Token 趋势</h1>
+  <div class="bars" id="bars"></div>
+  <table id="runs"><thead><tr><th>Run</th><th>需求</th><th>成本$</th><th>输入tok</th><th>输出tok</th><th>时间</th></tr></thead><tbody></tbody></table>
 </main>
 <script>
 const COL={PLANNED:"#6b7280",IN_PROGRESS:"#3b82f6",REVIEW_PENDING:"#f59e0b",MERGED:"#22c55e",BLOCKED:"#ef4444",INTAKE:"#475569"};
@@ -157,7 +164,13 @@ async function tick(){
   document.getElementById("meta").textContent="driver=sqlite · "+d.nodes.length+" 任务 · "+new Date().toLocaleTimeString();
   document.getElementById("legend").innerHTML=Object.keys(COL).filter(k=>k!=="INTAKE").map(k=>'<span><i class="dot" style="background:'+COL[k]+'"></i>'+k+'</span>').join("");
   document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td><td><button class="rerun" data-id="'+esc(n.id)+'">重跑</button></td></tr>').join("");
-  try{const rs=await (await fetch("/api/runs")).json();document.querySelector("#runs tbody").innerHTML=(rs.ok&&rs.runs.length)?rs.runs.map(r=>'<tr><td>'+esc(r.id)+'</td><td>'+esc(r.requirement)+'</td><td>'+(r.totalCostUsd!=null?r.totalCostUsd.toFixed(3):"-")+'</td><td>'+esc((r.startedAt||"").replace("T"," ").slice(0,19))+'</td></tr>').join(""):'<tr><td colspan="4" style="color:var(--muted)">暂无 run 记录</td></tr>';}catch(e){}
+  try{const rs=await (await fetch("/api/runs")).json();
+    if(rs.ok&&rs.runs.length){
+      document.querySelector("#runs tbody").innerHTML=rs.runs.map(r=>'<tr><td>'+esc(r.id)+'</td><td>'+esc(r.requirement)+'</td><td>'+(r.totalCostUsd!=null?r.totalCostUsd.toFixed(3):"-")+'</td><td>'+(r.totalInputTokens||0)+'</td><td>'+(r.totalOutputTokens||0)+'</td><td>'+esc((r.startedAt||"").replace("T"," ").slice(0,19))+'</td></tr>').join("");
+      const max=Math.max(1,...rs.runs.map(r=>r.totalInputTokens||0));
+      document.getElementById("bars").innerHTML=rs.runs.slice(0,12).reverse().map(r=>{const v=r.totalInputTokens||0;return '<div class="barrow"><span class="blab">'+esc(r.id.slice(0,10))+'</span><span class="btrack"><i style="width:'+Math.round(v/max*100)+'%"></i></span><span class="bval">'+v+'</span></div>';}).join("");
+    } else {document.querySelector("#runs tbody").innerHTML='<tr><td colspan="6" style="color:var(--muted)">暂无 run 记录</td></tr>';document.getElementById("bars").innerHTML="";}
+  }catch(e){}
 }
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 tick();setInterval(tick,3000);
@@ -225,6 +238,8 @@ const server = createServer(async (req, res) => {
         requirement,
         waves: topoWaves(records.map((r) => r.task)).waves.map((w) => w.map((t) => t.id)),
         totalCostUsd: records.reduce((s, r) => s + (r.result?.costUsd || 0), 0),
+        totalInputTokens: records.reduce((s, r) => s + (r.result?.inputTokens || 0), 0),
+        totalOutputTokens: records.reduce((s, r) => s + (r.result?.outputTokens || 0), 0),
         startedAt: new Date().toISOString(),
       });
       store.close();

@@ -39,6 +39,16 @@ export class SqliteStore implements Store {
     } catch {
       /* 列已存在 */
     }
+    try {
+      this.db.exec(`ALTER TABLE runs ADD COLUMN total_input_tokens INTEGER`);
+    } catch {
+      /* 列已存在 */
+    }
+    try {
+      this.db.exec(`ALTER TABLE runs ADD COLUMN total_output_tokens INTEGER`);
+    } catch {
+      /* 列已存在 */
+    }
   }
 
   save(r: TaskRecord): void {
@@ -113,6 +123,8 @@ export class SqliteStore implements Store {
       requirement: row.requirement,
       waves: JSON.parse(row.waves),
       totalCostUsd: row.total_cost_usd,
+      totalInputTokens: row.total_input_tokens ?? undefined,
+      totalOutputTokens: row.total_output_tokens ?? undefined,
       startedAt: row.started_at,
     }));
   }
@@ -120,16 +132,16 @@ export class SqliteStore implements Store {
   saveRun(run: RunMeta): void {
     this.db
       .prepare(
-        `INSERT INTO runs(id,requirement,waves,total_cost_usd,started_at) VALUES(?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET requirement=excluded.requirement,waves=excluded.waves,total_cost_usd=excluded.total_cost_usd`
+        `INSERT INTO runs(id,requirement,waves,total_cost_usd,started_at,total_input_tokens,total_output_tokens) VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET requirement=excluded.requirement,waves=excluded.waves,total_cost_usd=excluded.total_cost_usd,total_input_tokens=excluded.total_input_tokens,total_output_tokens=excluded.total_output_tokens`
       )
-      .run(run.id, run.requirement, JSON.stringify(run.waves), run.totalCostUsd, run.startedAt);
+      .run(run.id, run.requirement, JSON.stringify(run.waves), run.totalCostUsd, run.startedAt, run.totalInputTokens ?? null, run.totalOutputTokens ?? null);
   }
 
   getRun(id: string): RunMeta | undefined {
     const row = this.db.prepare(`SELECT * FROM runs WHERE id=?`).get(id) as any;
     if (!row) return undefined;
-    return { id: row.id, requirement: row.requirement, waves: JSON.parse(row.waves), totalCostUsd: row.total_cost_usd, startedAt: row.started_at };
+    return { id: row.id, requirement: row.requirement, waves: JSON.parse(row.waves), totalCostUsd: row.total_cost_usd, totalInputTokens: row.total_input_tokens ?? undefined, totalOutputTokens: row.total_output_tokens ?? undefined, startedAt: row.started_at };
   }
 
   close(): void {

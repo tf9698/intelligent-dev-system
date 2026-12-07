@@ -10,6 +10,8 @@ export interface RunMeta {
   /** 每波任务 id 列表（拓扑分波结果）。 */
   waves: string[][];
   totalCostUsd: number;
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
   startedAt: string;
 }
 

@@ -102,6 +102,8 @@ async function main(): Promise<void> {
     requirement,
     waves: waves.map((w) => w.map((t) => t.id)),
     totalCostUsd: records.reduce((s, r) => s + (r.result?.costUsd || 0), 0),
+    totalInputTokens: records.reduce((s, r) => s + (r.result?.inputTokens || 0), 0),
+    totalOutputTokens: records.reduce((s, r) => s + (r.result?.outputTokens || 0), 0),
     startedAt: new Date().toISOString(),
   });
   console.log(`已持久化到 ${config.store.driver}: run=${runId} | 任务 ${tasks.length} | store 文件 ${config.store.path}`);
