@@ -8,7 +8,7 @@ import { config } from "../config";
 import { createStore } from "../store";
 import { topoWaves } from "../orchestrator/scheduler";
 import { runOrchestration } from "../orchestrator/run";
-import { runPending, ExecCtx } from "../orchestrator/engine";
+import { runPending, rerunTask, ExecCtx } from "../orchestrator/engine";
 import { createAgentRunner } from "../worker/agentRunner";
 import { createRepoProvider } from "../repo";
 import { createGitClient } from "../repo/git";
@@ -127,7 +127,7 @@ button:disabled{opacity:.5;cursor:default}
 <main>
   <div class="wrap"><svg id="g"></svg></div>
   <div class="legend" id="legend"></div>
-  <table id="tbl"><thead><tr><th>任务</th><th>标题</th><th>状态</th><th>分支</th><th>commit</th><th>PR</th><th>成本$</th><th>tokens</th><th>turns</th></tr></thead><tbody></tbody></table>
+  <table id="tbl"><thead><tr><th>任务</th><th>标题</th><th>状态</th><th>分支</th><th>commit</th><th>PR</th><th>成本$</th><th>tokens</th><th>turns</th><th>操作</th></tr></thead><tbody></tbody></table>
   <h1 style="margin-top:26px;font-size:15px">历史 Run · 成本汇总</h1>
   <table id="runs"><thead><tr><th>Run</th><th>需求</th><th>成本$</th><th>时间</th></tr></thead><tbody></tbody></table>
 </main>
@@ -154,7 +154,7 @@ async function tick(){
   document.getElementById("chips").innerHTML=order.filter(s=>d.counts[s]).map(s=>'<span class="chip"><b>'+d.counts[s]+'</b> '+s+'</span>').join("");
   document.getElementById("meta").textContent="driver=sqlite · "+d.nodes.length+" 任务 · "+new Date().toLocaleTimeString();
   document.getElementById("legend").innerHTML=Object.keys(COL).filter(k=>k!=="INTAKE").map(k=>'<span><i class="dot" style="background:'+COL[k]+'"></i>'+k+'</span>').join("");
-  document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td></tr>').join("");
+  document.querySelector("#tbl tbody").innerHTML=d.nodes.map(n=>'<tr><td><b>'+esc(n.id)+'</b></td><td>'+esc(n.title)+'</td><td><span class="badge" style="background:'+(COL[n.state]||COL.PLANNED)+'">'+n.state+'</span></td><td>'+esc(n.branch||"-")+'</td><td>'+esc((n.commitSha||"-").slice(0,7))+'</td><td>'+(n.prUrl?'<a href="'+n.prUrl+'" target="_blank">#'+n.prNumber+'</a>':(n.prNumber||"-"))+'</td><td>'+(n.costUsd!=null?n.costUsd.toFixed(3):"-")+'</td><td>'+(n.inputTokens||"-")+'</td><td>'+(n.turns||"-")+'</td><td><button class="rerun" data-id="'+esc(n.id)+'">重跑</button></td></tr>').join("");
   try{const rs=await (await fetch("/api/runs")).json();document.querySelector("#runs tbody").innerHTML=(rs.ok&&rs.runs.length)?rs.runs.map(r=>'<tr><td>'+esc(r.id)+'</td><td>'+esc(r.requirement)+'</td><td>'+(r.totalCostUsd!=null?r.totalCostUsd.toFixed(3):"-")+'</td><td>'+esc((r.startedAt||"").replace("T"," ").slice(0,19))+'</td></tr>').join(""):'<tr><td colspan="4" style="color:var(--muted)">暂无 run 记录</td></tr>';}catch(e){}
 }
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
@@ -170,6 +170,13 @@ async function act(path,body,btn,label){
 }
 document.getElementById("btnRun").onclick=()=>{const q=prompt("输入需求（会分解成多任务并按依赖编排执行）：","给系统加一个导出 CSV 报告的功能");if(q)act("/api/run",{requirement:q},"btnRun","跑需求");};
 document.getElementById("btnResume").onclick=()=>act("/api/resume",{},"btnResume","续跑");
+document.getElementById("tbl").addEventListener("click",async(ev)=>{
+  const b=ev.target.closest(".rerun");if(!b)return;
+  const id=b.dataset.id;const a=document.getElementById("act");b.disabled=true;a.textContent="重跑 "+id+"…";
+  try{const j=await (await fetch("/api/rerun",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId:id})})).json();
+    a.textContent=j.ok?("重跑 "+id+" → "+j.state):("重跑失败:"+j.error);}catch(e){a.textContent="重跑请求失败:"+e;}
+  tick();
+});
 </script></body></html>`;
 
 function buildCtx(store: ReturnType<typeof createStore>): ExecCtx {
@@ -213,7 +220,7 @@ const server = createServer(async (req, res) => {
       store.saveRun({
         id: runId,
         requirement,
-        waves: [],
+        waves: topoWaves(records.map((r) => r.task)).waves.map((w) => w.map((t) => t.id)),
         totalCostUsd: records.reduce((s, r) => s + (r.result?.costUsd || 0), 0),
         startedAt: new Date().toISOString(),
       });
@@ -246,6 +253,25 @@ const server = createServer(async (req, res) => {
       store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, summary }));
+    } catch (e: any) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+    }
+  }
+
+  if (method === "POST" && url === "/api/rerun") {
+    const body = await readBody(req);
+    const id = String(body.taskId || "").trim();
+    if (!id) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "taskId 不能为空" }));
+    }
+    try {
+      const store = createStore();
+      const r = await rerunTask(store, buildCtx(store), id);
+      store.close();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: !!r, state: r?.state || null }));
     } catch (e: any) {
       res.writeHead(500, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));

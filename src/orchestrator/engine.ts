@@ -61,6 +61,23 @@ export interface PendingSummary {
 }
 
 /**
+ * 手动重跑单个任务：重置为 PLANNED（管理员动作，绕过终态限制）后用引擎再跑一遍。
+ * 下游已 MERGED 的任务不受影响（只重跑这一个）。
+ */
+export async function rerunTask(store: Store, ctx: ExecCtx, id: string): Promise<TaskRecord | undefined> {
+  const r = store.get(id);
+  if (!r) return undefined;
+  r.state = TaskState.PLANNED;
+  r.result = undefined;
+  r.prNumber = undefined;
+  r.prUrl = undefined;
+  r.history.push({ state: TaskState.PLANNED, at: new Date().toISOString(), note: "手动重跑，重置" });
+  store.save(r);
+  await executeRecord(r, ctx);
+  return r;
+}
+
+/**
  * 续跑编排：从 store 读回任务，按依赖分波，只推进未到终态的任务。
  * dev 首跑与 resume 续跑共用，保证行为一致、可回归测试。
  */
