@@ -75,7 +75,9 @@ class LLMPlanner implements Planner {
       '严格只输出 JSON: {"tasks":[{"id","title","detail","dependsOn":[],"scope":["src/..."],"acceptance":[{"id","text","machineCheckable":true|false}]}]}。' +
       "scope=该任务预计触碰的目录/文件(用于限定 worker 工作范围、控上下文)。" +
       "每个任务至少 1 条 machineCheckable=true 的验收标准；" +
-      "若需求缺少可机器验证的要素，先产出一个‘澄清’任务而非硬编实现。";
+      "所有任务必须是可由 coding agent 直接产出代码/测试/文档文件的可实现任务；" +
+      "除非需求存在阻断性歧义，否则禁止产出纯'澄清/确认'类任务(那种没有可写代码，会卡住流水线)。" +
+      "若需求总体清晰，直接拆成 实现/测试/集成 等可编码任务。";
     const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: {
