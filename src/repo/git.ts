@@ -47,16 +47,17 @@ export class GitClient {
     }
   }
 
-  /** 从基线 HEAD 建一个独立 worktree + agent 分支。目录带时间戳，避免与历史残留冲突。 */
-  createWorktree(taskId: string): { branch: string; dir: string } {
+  /** 从指定基线(默认当前基线分支)建独立 worktree + agent 分支。目录带时间戳，避免与历史残留冲突。 */
+  createWorktree(taskId: string, baseRef?: string): { branch: string; dir: string; base: string } {
     const stamp = Date.now().toString(36);
     // 任务 id 可能含命名空间分隔符(如 r-xxx/T1)，落到路径/分支前净化
     const safe = taskId.replace(/[^\w.-]/g, "_");
+    const base = baseRef || this.baseBranch();
     const branch = `agent/${safe}-${stamp}`;
     const dir = path.resolve(config.git.targetPath, ".worktrees", `${safe}-${stamp}`);
     git(["worktree", "prune"]); // 只清理失效的旧 worktree 注册，不碰普通目录
-    git(["worktree", "add", dir, "-b", branch, this.baseBranch()]);
-    return { branch, dir };
+    git(["worktree", "add", dir, "-b", branch, base]);
+    return { branch, dir, base };
   }
 
   /** 在 worktree 内提交全部改动，返回 commit sha。 */

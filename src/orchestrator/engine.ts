@@ -28,7 +28,16 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
   // 工作阶段：PLANNED 或崩溃残留的 IN_PROGRESS 都从这里（重）跑
   if (r.state === TaskState.PLANNED || r.state === TaskState.IN_PROGRESS) {
     if (r.state === TaskState.PLANNED) advance(r, TaskState.IN_PROGRESS, "worker 开始");
-    const { branch, dir } = git.createWorktree(r.task.id);
+    // 堆叠分支：若某依赖尚未合入(有分支且非 MERGED)，从该依赖分支拉，使下游能看到上游代码
+    let stackBase: string | undefined;
+    for (const dep of r.task.dependsOn) {
+      const d = store.get(dep);
+      if (d && d.state !== TaskState.MERGED && d.result?.branch) {
+        stackBase = d.result.branch;
+        break;
+      }
+    }
+    const { branch, dir } = git.createWorktree(r.task.id, stackBase);
     const out = await runner.run(r.task, dir);
     const sha = git.commitAll(dir, `feat(${r.task.id}): ${r.task.title} [agent]`);
     const pushed = git.push(branch);
@@ -37,7 +46,7 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
     // 联调契约影响分级：breaking(删了仍被引用)→BLOCKED；notable(改签名且被引用)→PR 上提醒
     let impact = { breaking: [], notable: [] } as ReturnType<typeof detectContractImpact>;
     try {
-      impact = detectContractImpact(dir, git.baseBranch(), out.filesChanged);
+      impact = detectContractImpact(dir, stackBase || git.baseBranch(), out.filesChanged);
     } catch {
       /* 检测失败不阻断主流程 */
     }
@@ -55,7 +64,7 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
       return;
     }
     advance(r, TaskState.REVIEW_PENDING, "PR 已开");
-    const pr = await provider.openPullRequest(r.task, r.result);
+    const pr = await provider.openPullRequest(r.task, r.result, stackBase || "main");
     r.prNumber = pr.number;
     r.prUrl = pr.webUrl;
     // 非破坏但影响联调的签名变更 → 自动在 PR 贴提醒（失败不阻断）
