@@ -1,5 +1,5 @@
 /**
- * 进程内 store（重启即失）。实现 Store 接口，便于与 SqliteStore 互换。
+ * 进程内 store（重启即失）。实现异步 Store 接口，内部同步、返回 Promise。
  */
 import { TaskRecord } from "../types";
 import { RunMeta, Store } from "./store";
@@ -9,24 +9,24 @@ export class MemoryStore implements Store {
   private records = new Map<string, TaskRecord>();
   private runs = new Map<string, RunMeta>();
 
-  init(): void {}
-  save(r: TaskRecord): void {
+  async init(): Promise<void> {}
+  async save(r: TaskRecord): Promise<void> {
     this.records.set(r.task.id, r);
   }
-  get(id: string): TaskRecord | undefined {
+  async get(id: string): Promise<TaskRecord | undefined> {
     return this.records.get(id);
   }
-  all(): TaskRecord[] {
+  async all(): Promise<TaskRecord[]> {
     return [...this.records.values()];
   }
-  saveRun(run: RunMeta): void {
+  async saveRun(run: RunMeta): Promise<void> {
     this.runs.set(run.id, run);
   }
-  getRun(id: string): RunMeta | undefined {
+  async getRun(id: string): Promise<RunMeta | undefined> {
     return this.runs.get(id);
   }
-  listRuns(): RunMeta[] {
+  async listRuns(): Promise<RunMeta[]> {
     return [...this.runs.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }
-  close(): void {}
+  async close(): Promise<void> {}
 }

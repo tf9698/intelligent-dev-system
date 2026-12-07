@@ -1,13 +1,12 @@
 /**
  * 持久化抽象。编排引擎只依赖 Store 接口，底层可换 sqlite / memory / postgres。
- * 这是把"内存玩具"升级成"任务/依赖/审计可跨进程留存"的关键。
+ * 全异步：兼容 Postgres（异步驱动）；SQLite/内存实现内部同步、对外返回 Promise。
  */
 import { TaskRecord } from "../types";
 
 export interface RunMeta {
   id: string;
   requirement: string;
-  /** 每波任务 id 列表（拓扑分波结果）。 */
   waves: string[][];
   totalCostUsd: number;
   totalInputTokens?: number;
@@ -17,12 +16,12 @@ export interface RunMeta {
 
 export interface Store {
   readonly driver: string;
-  init(): void;
-  save(record: TaskRecord): void;
-  get(id: string): TaskRecord | undefined;
-  all(): TaskRecord[];
-  saveRun(run: RunMeta): void;
-  getRun(id: string): RunMeta | undefined;
-  listRuns(): RunMeta[];
-  close(): void;
+  init(): Promise<void>;
+  save(record: TaskRecord): Promise<void>;
+  get(id: string): Promise<TaskRecord | undefined>;
+  all(): Promise<TaskRecord[]>;
+  saveRun(run: RunMeta): Promise<void>;
+  getRun(id: string): Promise<RunMeta | undefined>;
+  listRuns(): Promise<RunMeta[]>;
+  close(): Promise<void>;
 }

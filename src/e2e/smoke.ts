@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   // 直接 spawn node 跑 tsx cli（不用 npx 包装）→ child.kill() 能直接终止服务进程
   const child = spawn(process.execPath, [tsxCli, "src/ui/server.ts"], {
     cwd: process.cwd(),
-    env: { ...process.env, PORT: String(PORT), STORE_PATH: dbPath, TARGET_REPO_PATH: repoPath, RUN_MODE: "mock", ALLOW_BILLED_AGENT_RUNS: "", GITHUB_TOKEN: "" },
+    env: { ...process.env, PORT: String(PORT), STORE: "sqlite", STORE_PATH: dbPath, TARGET_REPO_PATH: repoPath, RUN_MODE: "mock", ALLOW_BILLED_AGENT_RUNS: "", GITHUB_TOKEN: "" },
     stdio: "ignore",
   });
 

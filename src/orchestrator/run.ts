@@ -34,7 +34,7 @@ export async function decomposeAndSave(
   }));
   for (const r of records) {
     advance(r, TaskState.PLANNED, "已生成任务与验收标准");
-    store.save(r);
+    await store.save(r);
   }
   return records;
 }

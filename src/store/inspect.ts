@@ -5,14 +5,17 @@
 import { config } from "../config";
 import { createStore } from "./index";
 
-const store = createStore();
-console.log(`driver=${store.driver} | path=${config.store.path}`);
-const all = store.all();
-console.log(`持久化任务数: ${all.length}`);
-for (const r of all) {
-  console.log(
-    `  ${r.task.id} state=${r.state} deps[${r.task.dependsOn.join(",") || "-"}] ` +
-      `branch=${r.result?.branch || "-"} cost=${r.result?.costUsd ?? "-"} history=${r.history.length}`
-  );
+async function main(): Promise<void> {
+  const store = await createStore();
+  console.log(`driver=${store.driver} | path=${config.store.path}`);
+  const all = await store.all();
+  console.log(`持久化任务数: ${all.length}`);
+  for (const r of all) {
+    console.log(
+      `  ${r.task.id} state=${r.state} deps[${r.task.dependsOn.join(",") || "-"}] ` +
+        `branch=${r.result?.branch || "-"} cost=${r.result?.costUsd ?? "-"} history=${r.history.length}`
+    );
+  }
+  await store.close();
 }
-store.close();
+main();

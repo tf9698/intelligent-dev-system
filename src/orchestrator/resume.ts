@@ -11,10 +11,11 @@ import { createGitClient } from "../repo/git";
 import { createStore } from "../store";
 
 async function main(): Promise<void> {
-  const store = createStore();
-  if (!store.all().length) {
+  const store = await createStore();
+  const all = await store.all();
+  if (!all.length) {
     console.log(`库(${config.store.driver}:${config.store.path})无任务。先跑 npm run dev "<需求>"`);
-    store.close();
+    await store.close();
     return;
   }
   const ctx = {
@@ -27,8 +28,8 @@ async function main(): Promise<void> {
   console.log(`resume: driver=${config.store.driver} autoApprove=${config.autoApprove}`);
   const s = await runPending(store, ctx);
   console.log(`续跑完成：共 ${s.total} | 本次待办 ${s.wasPending} → 合入 ${s.merged} | BLOCKED ${s.blocked}`);
-  for (const r of store.all()) console.log(`  ${r.task.id}: ${r.state}`);
-  store.close();
+  for (const r of await store.all()) console.log(`  ${r.task.id}: ${r.state}`);
+  await store.close();
 }
 
 main().catch((e) => {

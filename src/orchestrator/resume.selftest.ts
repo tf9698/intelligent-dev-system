@@ -50,8 +50,8 @@ function assert(cond: boolean, msg: string): void {
   console.log(`${cond ? "  ok  " : "  FAIL"} - ${msg}`);
   if (!cond) failed++;
 }
-const stateOf = (s: MemoryStore, id: string) => s.get(id)!.state;
-const histLen = (s: MemoryStore, id: string) => s.get(id)!.history.length;
+const stateOf = async (s: MemoryStore, id: string) => (await s.get(id))!.state;
+const histLen = async (s: MemoryStore, id: string) => (await s.get(id))!.history.length;
 
 async function scenario(name: string, fn: () => Promise<void>): Promise<void> {
   console.log(`\n[${name}]`);
@@ -74,9 +74,9 @@ async function main(): Promise<void> {
     [rec("T1", [], TaskState.PLANNED), rec("T2", ["T1"], TaskState.PLANNED), rec("T3", ["T1"], TaskState.PLANNED), rec("T4", ["T2", "T3"], TaskState.PLANNED)].forEach((r) => s.save(r));
     const ctx: ExecCtx = { runner: fakeRunner(new Set(["T2"])), provider: fakeProvider, git: fakeGit, store: s, autoApprove: true };
     await runPending(s, ctx);
-    assert(stateOf(s, "T1") === TaskState.MERGED && stateOf(s, "T3") === TaskState.MERGED, "T1/T3 MERGED");
-    assert(stateOf(s, "T2") === TaskState.BLOCKED, "T2 BLOCKED(自身失败)");
-    assert(stateOf(s, "T4") === TaskState.BLOCKED, "T4 BLOCKED(上游 T2 失败传导)");
+    assert(await stateOf(s, "T1") === TaskState.MERGED && await stateOf(s, "T3") === TaskState.MERGED, "T1/T3 MERGED");
+    assert(await stateOf(s, "T2") === TaskState.BLOCKED, "T2 BLOCKED(自身失败)");
+    assert(await stateOf(s, "T4") === TaskState.BLOCKED, "T4 BLOCKED(上游 T2 失败传导)");
   });
 
   // 3) 崩溃态混合 → 续跑全 MERGED，且已完成的 T1 不被重复推进
@@ -89,8 +89,8 @@ async function main(): Promise<void> {
     const ctx: ExecCtx = { runner: fakeRunner(new Set()), provider: fakeProvider, git: fakeGit, store: s, autoApprove: true };
     const sum = await runPending(s, ctx);
     assert(sum.wasPending === 3, "识别出 3 个未完成(T2/T3/T4)，T1 被跳过");
-    assert(histLen(s, "T1") === 5, "已完成的 T1 历史未被追加(幂等跳过)");
-    assert(stateOf(s, "T2") === TaskState.MERGED && stateOf(s, "T3") === TaskState.MERGED && stateOf(s, "T4") === TaskState.MERGED, "T2/T3/T4 全部续跑到 MERGED");
+    assert(await histLen(s, "T1") === 5, "已完成的 T1 历史未被追加(幂等跳过)");
+    assert(await stateOf(s, "T2") === TaskState.MERGED && await stateOf(s, "T3") === TaskState.MERGED && await stateOf(s, "T4") === TaskState.MERGED, "T2/T3/T4 全部续跑到 MERGED");
   });
 
   // 4) 幂等：再跑一次不产生新状态迁移
@@ -99,9 +99,9 @@ async function main(): Promise<void> {
     [rec("T1", [], TaskState.PLANNED), rec("T2", ["T1"], TaskState.PLANNED)].forEach((r) => s.save(r));
     const ctx: ExecCtx = { runner: fakeRunner(new Set()), provider: fakeProvider, git: fakeGit, store: s, autoApprove: true };
     await runPending(s, ctx);
-    const h1 = histLen(s, "T1") + histLen(s, "T2");
+    const h1 = await histLen(s, "T1") + await histLen(s, "T2");
     const sum2 = await runPending(s, ctx);
-    const h2 = histLen(s, "T1") + histLen(s, "T2");
+    const h2 = await histLen(s, "T1") + await histLen(s, "T2");
     assert(sum2.wasPending === 0, "第二次无待办");
     assert(h1 === h2, "第二次未追加任何历史(幂等)");
   });

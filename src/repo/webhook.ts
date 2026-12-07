@@ -42,11 +42,11 @@ export interface ApplyResult {
 }
 
 /** 把 PR 事件落到编排状态：找到对应 REVIEW_PENDING 任务并推进。 */
-export function applyPrEvent(store: Store, ev: PrEvent): ApplyResult {
-  const rec = store.all().find((r) => r.prNumber === ev.prNumber && r.state === TaskState.REVIEW_PENDING);
+export async function applyPrEvent(store: Store, ev: PrEvent): Promise<ApplyResult> {
+  const rec = (await store.all()).find((r) => r.prNumber === ev.prNumber && r.state === TaskState.REVIEW_PENDING);
   if (!rec) return { matched: false };
   if (ev.outcome === "merged") advance(rec, TaskState.MERGED, "webhook: PR 已合并");
   else advance(rec, TaskState.BLOCKED, "webhook: PR 被关闭");
-  store.save(rec);
+  await store.save(rec);
   return { matched: true, taskId: rec.task.id, state: rec.state };
 }

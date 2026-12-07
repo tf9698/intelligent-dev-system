@@ -5,7 +5,7 @@
  */
 import { createServer } from "http";
 import { config } from "../config";
-import { createStore } from "../store";
+import { createStore, Store } from "../store";
 import { topoWaves } from "../orchestrator/scheduler";
 import { runOrchestration } from "../orchestrator/run";
 import { runPending, rerunTask, ExecCtx } from "../orchestrator/engine";
@@ -37,15 +37,15 @@ interface NodeView {
   history: string[];
 }
 
-function buildState(): { ok: boolean; nodes: NodeView[]; edges: { from: string; to: string }[]; counts: Record<string, number>; error?: string } {
+async function buildState(): Promise<{ ok: boolean; nodes: NodeView[]; edges: { from: string; to: string }[]; counts: Record<string, number>; error?: string }> {
   let store;
   try {
-    store = createStore();
+    store = await createStore();
   } catch (e: any) {
     return { ok: false, nodes: [], edges: [], counts: {}, error: String(e?.message || e) };
   }
-  const records: TaskRecord[] = store.all();
-  store.close();
+  const records: TaskRecord[] = await store.all();
+  await store.close();
   const tasks = records.map((r) => r.task);
   const { waves } = topoWaves(tasks);
   const waveOf = new Map<string, number>();
@@ -209,7 +209,7 @@ document.getElementById("tbl").addEventListener("click",async(ev)=>{
 });
 </script></body></html>`;
 
-function buildCtx(store: ReturnType<typeof createStore>): ExecCtx {
+function buildCtx(store: Store): ExecCtx {
   return {
     runner: createAgentRunner(),
     provider: createRepoProvider(),
@@ -253,9 +253,9 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: false, error: "requirement 不能为空" }));
     }
     try {
-      const store = createStore();
+      const store = await createStore();
       const { runId, records, summary } = await runOrchestration(requirement, buildCtx(store));
-      store.saveRun({
+      await store.saveRun({
         id: runId,
         requirement,
         waves: topoWaves(records.map((r) => r.task)).waves.map((w) => w.map((t) => t.id)),
@@ -264,7 +264,7 @@ const server = createServer(async (req, res) => {
         totalOutputTokens: records.reduce((s, r) => s + (r.result?.outputTokens || 0), 0),
         startedAt: new Date().toISOString(),
       });
-      store.close();
+      await store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, runId, summary }));
     } catch (e: any) {
@@ -275,9 +275,9 @@ const server = createServer(async (req, res) => {
 
   if (url === "/api/runs") {
     try {
-      const store = createStore();
-      const runs = store.listRuns();
-      store.close();
+      const store = await createStore();
+      const runs = await store.listRuns();
+      await store.close();
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       return res.end(JSON.stringify({ ok: true, runs }));
     } catch (e: any) {
@@ -288,9 +288,9 @@ const server = createServer(async (req, res) => {
 
   if (method === "POST" && url === "/api/resume") {
     try {
-      const store = createStore();
+      const store = await createStore();
       const summary = await runPending(store, buildCtx(store));
-      store.close();
+      await store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, summary }));
     } catch (e: any) {
@@ -307,9 +307,9 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: false, error: "taskId 不能为空" }));
     }
     try {
-      const store = createStore();
+      const store = await createStore();
       const r = await rerunTask(store, buildCtx(store), id);
-      store.close();
+      await store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: !!r, state: r?.state || null }));
     } catch (e: any) {
@@ -320,10 +320,10 @@ const server = createServer(async (req, res) => {
 
   if (method === "POST" && url === "/api/sync") {
     try {
-      const store = createStore();
+      const store = await createStore();
       const provider = createRepoProvider();
       const result = await syncFromPRs(store, provider);
-      store.close();
+      await store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, result }));
     } catch (e: any) {
@@ -355,15 +355,15 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, ignored: true }));
     }
-    const store = createStore();
-    const r = applyPrEvent(store, ev);
-    store.close();
+    const store = await createStore();
+    const r = await applyPrEvent(store, ev);
+    await store.close();
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify({ ok: true, ...r }));
   }
 
   if (url === "/api/state") {
-    const data = buildState();
+    const data = await buildState();
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(data));
     return;

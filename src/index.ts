@@ -29,10 +29,10 @@ async function main(): Promise<void> {
   const runner = createAgentRunner();
   const provider = createRepoProvider();
   const git = createGitClient();
-  const store = createStore();
+  const store = await createStore();
 
   if (!git.isRepo()) throw new Error(`目标仓库不是 git 仓: ${config.git.targetPath}（先 git init）`);
-  console.log(`git 目标 = ${config.git.targetPath} | 基线 = ${git.baseBranch()} | live凭据 = ${providerConfigured() ? "已配置" : "DRY-RUN"}`);
+  console.log(`git 目标 = ${config.git.targetPath} | 基线 = ${git.baseBranch()} | live凭据 = ${providerConfigured() ? "已配置" : "DRY-RUN"} | store=${config.store.driver}`);
 
   // 1) INTAKE -> PLANNED  (分工：多任务 + 依赖；与 UI 复用同一入口)
   hr("1. 需求分解（分工）");
@@ -50,11 +50,11 @@ async function main(): Promise<void> {
   waves.forEach((w, i) => console.log(`  波${i + 1}: [${w.map((t) => t.id).join(", ")}]  (波内可并行)`));
   if (cyclic.length) {
     console.log(`  ⚠ 成环/悬空依赖，标记 BLOCKED: ${cyclic.join(", ")}`);
-    cyclic.forEach((id) => {
+    for (const id of cyclic) {
       const rr = byId.get(id)!;
       advance(rr, TaskState.BLOCKED, "依赖无法满足");
-      store.save(rr);
-    });
+      await store.save(rr);
+    }
   }
 
   // 3) 逐波执行（共享引擎；每步落库，崩溃可 resume）
@@ -76,28 +76,29 @@ async function main(): Promise<void> {
       );
     }
     // 上游失败传导下游 BLOCKED
-    const failed = new Set(store.all().filter((x) => x.state === TaskState.BLOCKED).map((x) => x.task.id));
+    const failed = new Set((await store.all()).filter((x) => x.state === TaskState.BLOCKED).map((x) => x.task.id));
     if (failed.size) {
-      downstreamOf(tasks, failed).forEach((id) => {
+      for (const id of downstreamOf(tasks, failed)) {
         const rr = byId.get(id)!;
         if (rr.state !== TaskState.BLOCKED && rr.state !== TaskState.MERGED) {
           advance(rr, TaskState.BLOCKED, "上游失败");
-          store.save(rr);
+          await store.save(rr);
         }
-      });
+      }
     }
   }
 
   // 4) 汇总
   hr("最终状态");
-  for (const r of store.all()) {
+  const final = await store.all();
+  for (const r of final) {
     console.log(`  ${r.task.id}: ${r.state}  (${r.history.map((h) => h.state).join(">")})`);
   }
-  const merged = store.all().filter((r) => r.state === TaskState.MERGED).length;
-  console.log(`\n分工 ${tasks.length} → 合入 ${merged} | BLOCKED ${store.all().filter((r) => r.state === TaskState.BLOCKED).length}`);
+  const merged = final.filter((r) => r.state === TaskState.MERGED).length;
+  console.log(`\n分工 ${tasks.length} → 合入 ${merged} | BLOCKED ${final.filter((r) => r.state === TaskState.BLOCKED).length}`);
 
   // 持久化本次编排元信息（跨进程可查）
-  store.saveRun({
+  await store.saveRun({
     id: runId,
     requirement,
     waves: waves.map((w) => w.map((t) => t.id)),
@@ -106,11 +107,10 @@ async function main(): Promise<void> {
     totalOutputTokens: records.reduce((s, r) => s + (r.result?.outputTokens || 0), 0),
     startedAt: new Date().toISOString(),
   });
-  console.log(`已持久化到 ${config.store.driver}: run=${runId} | 任务 ${tasks.length} | store 文件 ${config.store.path}`);
-  store.close();
+  console.log(`已持久化到 ${config.store.driver}: run=${runId} | 任务 ${tasks.length}`);
+  await store.close();
   console.log(
-    "\nM1 待办：MockPlanner→已就绪真 LLMPlanner(需授权计费调用)、MockAgentRunner→真 coding agent、" +
-      "第3步审核→轮询真 PR 状态、store→Postgres、配远端 push+开真 PR。"
+    "\n后续可选：真 worker 全 live 循环(计费)、webhook 部署(需公网)、多人权限分工到人(需团队数据)。"
   );
 }
 

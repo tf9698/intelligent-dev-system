@@ -1,7 +1,6 @@
 /**
- * SQLite 持久化（node:sqlite，Node 24 内置，零第三方依赖）。
- * 表：tasks（任务+状态+PR+用量）、history（状态迁移审计）、runs（每次编排元信息）。
- * 真落盘、跨进程可查——用 store:inspect 在另一个进程读回即证。
+ * SQLite 持久化（node:sqlite，Node 24 内置，零第三方依赖）。异步接口，内部同步。
+ * 表：tasks（任务+状态+PR+用量+run_id）、history（状态迁移审计）、runs（每次编排元信息）。
  */
 import * as fs from "fs";
 import * as path from "path";
@@ -15,7 +14,7 @@ export class SqliteStore implements Store {
 
   constructor(private file: string) {}
 
-  init(): void {
+  async init(): Promise<void> {
     fs.mkdirSync(path.dirname(path.resolve(this.file)), { recursive: true });
     this.db = new DatabaseSync(this.file);
     this.db.exec(`
@@ -26,32 +25,25 @@ export class SqliteStore implements Store {
         cost_usd REAL, input_tokens INTEGER, output_tokens INTEGER, turns INTEGER,
         updated_at TEXT
       );
-      CREATE TABLE IF NOT EXISTS history(
-        task_id TEXT, state TEXT, at TEXT, note TEXT
-      );
+      CREATE TABLE IF NOT EXISTS history(task_id TEXT, state TEXT, at TEXT, note TEXT);
       CREATE TABLE IF NOT EXISTS runs(
         id TEXT PRIMARY KEY, requirement TEXT, waves TEXT, total_cost_usd REAL, started_at TEXT
       );
     `);
-    // 兼容旧库：补 run_id 列（已存在则忽略）
-    try {
-      this.db.exec(`ALTER TABLE tasks ADD COLUMN run_id TEXT`);
-    } catch {
-      /* 列已存在 */
-    }
-    try {
-      this.db.exec(`ALTER TABLE runs ADD COLUMN total_input_tokens INTEGER`);
-    } catch {
-      /* 列已存在 */
-    }
-    try {
-      this.db.exec(`ALTER TABLE runs ADD COLUMN total_output_tokens INTEGER`);
-    } catch {
-      /* 列已存在 */
+    for (const ddl of [
+      `ALTER TABLE tasks ADD COLUMN run_id TEXT`,
+      `ALTER TABLE runs ADD COLUMN total_input_tokens INTEGER`,
+      `ALTER TABLE runs ADD COLUMN total_output_tokens INTEGER`,
+    ]) {
+      try {
+        this.db.exec(ddl);
+      } catch {
+        /* 列已存在 */
+      }
     }
   }
 
-  save(r: TaskRecord): void {
+  async save(r: TaskRecord): Promise<void> {
     const t = r.task;
     this.db
       .prepare(
@@ -75,61 +67,31 @@ export class SqliteStore implements Store {
     for (const h of r.history) ins.run(t.id, h.state, h.at, h.note ?? null);
   }
 
-  get(id: string): TaskRecord | undefined {
-    return this.all().find((r) => r.task.id === id);
+  async get(id: string): Promise<TaskRecord | undefined> {
+    return (await this.all()).find((r) => r.task.id === id);
   }
 
-  all(): TaskRecord[] {
+  async all(): Promise<TaskRecord[]> {
     const rows = this.db.prepare(`SELECT * FROM tasks`).all() as any[];
     const hist = this.db.prepare(`SELECT * FROM history ORDER BY at`).all() as any[];
     return rows.map((row) => {
       const task: Task = {
-        id: row.id,
-        title: row.title,
-        detail: row.detail,
+        id: row.id, title: row.title, detail: row.detail,
         dependsOn: JSON.parse(row.depends_on || "[]"),
         scope: JSON.parse(row.scope || "[]"),
         acceptance: JSON.parse(row.acceptance || "[]") as AcceptanceCriterion[],
       };
       const result: AgentResult | undefined = row.branch
-        ? {
-            taskId: row.id,
-            branch: row.branch,
-            commitSha: row.commit_sha,
-            patchSummary: "",
-            selfTestPassed: true,
-            filesChanged: [],
-            costUsd: row.cost_usd,
-            inputTokens: row.input_tokens,
-            outputTokens: row.output_tokens,
-            turns: row.turns,
-          }
+        ? { taskId: row.id, branch: row.branch, commitSha: row.commit_sha, patchSummary: "", selfTestPassed: true, filesChanged: [], costUsd: row.cost_usd, inputTokens: row.input_tokens, outputTokens: row.output_tokens, turns: row.turns }
         : undefined;
       return {
-        task,
-        state: row.state as TaskState,
-        prNumber: row.pr_number ?? undefined,
-        runId: row.run_id ?? undefined,
-        result,
+        task, state: row.state as TaskState, prNumber: row.pr_number ?? undefined, runId: row.run_id ?? undefined, result,
         history: hist.filter((h) => h.task_id === row.id).map((h) => ({ state: h.state, at: h.at, note: h.note ?? undefined })),
       };
     });
   }
 
-  listRuns(): RunMeta[] {
-    const rows = this.db.prepare(`SELECT * FROM runs ORDER BY started_at DESC`).all() as any[];
-    return rows.map((row) => ({
-      id: row.id,
-      requirement: row.requirement,
-      waves: JSON.parse(row.waves),
-      totalCostUsd: row.total_cost_usd,
-      totalInputTokens: row.total_input_tokens ?? undefined,
-      totalOutputTokens: row.total_output_tokens ?? undefined,
-      startedAt: row.started_at,
-    }));
-  }
-
-  saveRun(run: RunMeta): void {
+  async saveRun(run: RunMeta): Promise<void> {
     this.db
       .prepare(
         `INSERT INTO runs(id,requirement,waves,total_cost_usd,started_at,total_input_tokens,total_output_tokens) VALUES(?,?,?,?,?,?,?)
@@ -138,13 +100,18 @@ export class SqliteStore implements Store {
       .run(run.id, run.requirement, JSON.stringify(run.waves), run.totalCostUsd, run.startedAt, run.totalInputTokens ?? null, run.totalOutputTokens ?? null);
   }
 
-  getRun(id: string): RunMeta | undefined {
+  async getRun(id: string): Promise<RunMeta | undefined> {
     const row = this.db.prepare(`SELECT * FROM runs WHERE id=?`).get(id) as any;
     if (!row) return undefined;
     return { id: row.id, requirement: row.requirement, waves: JSON.parse(row.waves), totalCostUsd: row.total_cost_usd, totalInputTokens: row.total_input_tokens ?? undefined, totalOutputTokens: row.total_output_tokens ?? undefined, startedAt: row.started_at };
   }
 
-  close(): void {
+  async listRuns(): Promise<RunMeta[]> {
+    const rows = this.db.prepare(`SELECT * FROM runs ORDER BY started_at DESC`).all() as any[];
+    return rows.map((row) => ({ id: row.id, requirement: row.requirement, waves: JSON.parse(row.waves), totalCostUsd: row.total_cost_usd, totalInputTokens: row.total_input_tokens ?? undefined, totalOutputTokens: row.total_output_tokens ?? undefined, startedAt: row.started_at }));
+  }
+
+  async close(): Promise<void> {
     this.db?.close();
   }
 }

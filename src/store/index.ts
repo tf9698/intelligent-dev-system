@@ -1,19 +1,22 @@
-/** store 工厂。默认 sqlite（零依赖真持久化，本机已验证可用）。 */
+/** store 工厂（异步）。默认 sqlite；STORE=postgres 用 PG；memory 进程内。 */
 import { config } from "../config";
 import { MemoryStore } from "./memory";
 import { SqliteStore } from "./sqlite";
+import { PostgresStore } from "./postgres";
 import { Store } from "./store";
 
 export * from "./store";
 
-export function createStore(): Store {
-  if (config.store.driver === "memory") return new MemoryStore();
-  if (config.store.driver === "postgres") {
-    // 诚实标注：PG 是异步驱动，与当前同步 Store 接口不兼容，且本机无 PG 服务。
-    // 属后续工作（需把 Store 接口改 async 或接同步网关）。这里不假装能用。
-    throw new Error("postgres driver 尚未实现：需异步 Store 接口 + 运行中的 PG 服务（本机当前没有）。先用 sqlite。");
+export async function createStore(): Promise<Store> {
+  let store: Store;
+  if (config.store.driver === "memory") {
+    store = new MemoryStore();
+  } else if (config.store.driver === "postgres") {
+    if (!config.store.pgUrl) throw new Error("STORE=postgres 但 PG_URL 未配置");
+    store = new PostgresStore(config.store.pgUrl);
+  } else {
+    store = new SqliteStore(config.store.path);
   }
-  const s = new SqliteStore(config.store.path);
-  s.init();
-  return s;
+  await store.init();
+  return store;
 }

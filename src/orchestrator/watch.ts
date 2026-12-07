@@ -12,7 +12,7 @@ import { syncFromPRs } from "./poller";
 const intervalSec = parseInt(process.env.SYNC_INTERVAL_SEC || "120", 10);
 
 async function tick(): Promise<void> {
-  const store = createStore();
+  const store = await createStore();
   const provider = createRepoProvider();
   try {
     const r = await syncFromPRs(store, provider);
@@ -21,7 +21,7 @@ async function tick(): Promise<void> {
   } catch (e: any) {
     console.log(`[${new Date().toLocaleTimeString()}] 同步出错: ${String(e?.message || e).slice(0, 120)}`);
   } finally {
-    store.close();
+    await store.close();
   }
 }
 
