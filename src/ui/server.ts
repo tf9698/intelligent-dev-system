@@ -9,6 +9,7 @@ import { createStore } from "../store";
 import { topoWaves } from "../orchestrator/scheduler";
 import { runOrchestration } from "../orchestrator/run";
 import { runPending, rerunTask, ExecCtx } from "../orchestrator/engine";
+import { syncFromPRs } from "../orchestrator/poller";
 import { createAgentRunner } from "../worker/agentRunner";
 import { createRepoProvider } from "../repo";
 import { createGitClient } from "../repo/git";
@@ -120,6 +121,7 @@ button:disabled{opacity:.5;cursor:default}
   <div class="toolbar">
     <button id="btnRun">▶ 跑新需求</button>
     <button id="btnResume">⏭ 续跑 resume</button>
+    <button id="btnSync">🔄 同步 PR</button>
     <span id="act" style="font-size:12px;color:var(--muted)"></span>
   </div>
   <div class="chips" id="chips"></div>
@@ -170,6 +172,7 @@ async function act(path,body,btn,label){
 }
 document.getElementById("btnRun").onclick=()=>{const q=prompt("输入需求（会分解成多任务并按依赖编排执行）：","给系统加一个导出 CSV 报告的功能");if(q)act("/api/run",{requirement:q},"btnRun","跑需求");};
 document.getElementById("btnResume").onclick=()=>act("/api/resume",{},"btnResume","续跑");
+document.getElementById("btnSync").onclick=async()=>{const el=document.getElementById("btnSync");const a=document.getElementById("act");el.disabled=true;a.textContent="同步 PR…";try{const j=await (await fetch("/api/sync",{method:"POST"})).json();a.textContent=j.ok?("同步：检查"+j.result.checked+" → merged "+j.result.merged+" / closed→BLOCKED "+j.result.blocked+" / 仍open "+j.result.stillOpen+(j.result.dryRun?" [DRY-RUN 无PAT]":"")):("同步失败:"+j.error);}catch(e){a.textContent="同步请求失败:"+e;}el.disabled=false;tick();};
 document.getElementById("tbl").addEventListener("click",async(ev)=>{
   const b=ev.target.closest(".rerun");if(!b)return;
   const id=b.dataset.id;const a=document.getElementById("act");b.disabled=true;a.textContent="重跑 "+id+"…";
@@ -272,6 +275,20 @@ const server = createServer(async (req, res) => {
       store.close();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: !!r, state: r?.state || null }));
+    } catch (e: any) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+    }
+  }
+
+  if (method === "POST" && url === "/api/sync") {
+    try {
+      const store = createStore();
+      const provider = createRepoProvider();
+      const result = await syncFromPRs(store, provider);
+      store.close();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, result }));
     } catch (e: any) {
       res.writeHead(500, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
