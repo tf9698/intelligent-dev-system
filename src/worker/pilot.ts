@@ -43,7 +43,7 @@ async function main(): Promise<void> {
     );
   }
 
-  const sha = git.commitAll(dir, `feat(${task.id}): ${task.title} [claude pilot]`);
+  const sha = git.commitAll(dir, `feat(${task.id}): ${task.title} [${config.worker.kind} pilot]`);
   console.log(`\ncommit: ${sha || "(无改动，未提交)"}`);
   git.removeWorktree(dir);
   console.log(`分支 ${branch} 已留作证据（main 未受影响）。`);
