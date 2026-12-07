@@ -9,6 +9,7 @@
     "selftest:resume": "tsx src/orchestrator/resume.selftest.ts",
     "selftest:codex": "tsx src/worker/codexUsage.selftest.ts",
     "selftest:contract": "tsx src/orchestrator/contractCheck.selftest.ts",
+    "e2e": "tsx src/e2e/smoke.ts",
     "test": "npm run selftest && npm run selftest:resume && npm run selftest:codex && npm run selftest:contract",
     "worker:dry": "tsx src/worker/dryrun.ts",
     "worker:pilot": "tsx src/worker/pilot.ts",
