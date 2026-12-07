@@ -6,15 +6,15 @@
  * 用法：npm run dev "给系统加一个导出 CSV 报告的功能"
  */
 import { config, providerConfigured } from "./config";
-import { createPlanner } from "./orchestrator/planner";
 import { advance } from "./orchestrator/stateMachine";
 import { topoWaves, downstreamOf } from "./orchestrator/scheduler";
 import { executeRecord } from "./orchestrator/engine";
+import { decomposeAndSave } from "./orchestrator/run";
 import { createAgentRunner } from "./worker/agentRunner";
 import { createRepoProvider } from "./repo";
 import { createGitClient } from "./repo/git";
 import { createStore } from "./store";
-import { TaskRecord, TaskState } from "./types";
+import { TaskState } from "./types";
 
 function hr(t: string): void {
   console.log(`\n=== ${t} ===`);
@@ -26,7 +26,6 @@ async function main(): Promise<void> {
   console.log(`模式: ${config.runMode} | provider: ${config.provider}`);
   console.log(`需求: ${requirement}`);
 
-  const planner = createPlanner();
   const runner = createAgentRunner();
   const provider = createRepoProvider();
   const git = createGitClient();
@@ -35,20 +34,14 @@ async function main(): Promise<void> {
   if (!git.isRepo()) throw new Error(`目标仓库不是 git 仓: ${config.git.targetPath}（先 git init）`);
   console.log(`git 目标 = ${config.git.targetPath} | 基线 = ${git.baseBranch()} | live凭据 = ${providerConfigured() ? "已配置" : "DRY-RUN"}`);
 
-  // 1) INTAKE -> PLANNED  (分工：多任务 + 依赖)
+  // 1) INTAKE -> PLANNED  (分工：多任务 + 依赖；与 UI 复用同一入口)
   hr("1. 需求分解（分工）");
-  const tasks = await planner.decompose(requirement);
-  const records: TaskRecord[] = tasks.map((t) => ({
-    task: t,
-    state: TaskState.INTAKE,
-    history: [{ state: TaskState.INTAKE, at: new Date().toISOString() }],
-  }));
+  const records = await decomposeAndSave(requirement, store);
+  const tasks = records.map((r) => r.task);
   const byId = new Map(records.map((r) => [r.task.id, r]));
-  records.forEach((r) => {
-    advance(r, TaskState.PLANNED, "已生成任务与验收标准");
-    store.save(r);
-    console.log(`  ${r.task.id} "${r.task.title}" 依赖[${r.task.dependsOn.join(",") || "-"}] 验收${r.task.acceptance.length}条`);
-  });
+  records.forEach((r) =>
+    console.log(`  ${r.task.id} "${r.task.title}" 依赖[${r.task.dependsOn.join(",") || "-"}] 验收${r.task.acceptance.length}条`)
+  );
 
   // 2) 拓扑分波
   hr("2. 依赖拓扑分波（编排）");

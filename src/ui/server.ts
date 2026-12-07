@@ -7,6 +7,11 @@ import { createServer } from "http";
 import { config } from "../config";
 import { createStore } from "../store";
 import { topoWaves } from "../orchestrator/scheduler";
+import { runOrchestration } from "../orchestrator/run";
+import { runPending, ExecCtx } from "../orchestrator/engine";
+import { createAgentRunner } from "../worker/agentRunner";
+import { createRepoProvider } from "../repo";
+import { createGitClient } from "../repo/git";
 import { TaskRecord } from "../types";
 
 const PORT = parseInt(process.env.PORT || "5178", 10);
@@ -102,10 +107,19 @@ th{color:var(--muted);font-weight:600}
 .badge{padding:2px 8px;border-radius:6px;font-size:12px;color:#fff}
 a{color:#7dd3fc}
 .empty{color:var(--muted);padding:40px;text-align:center}
+.toolbar{display:flex;gap:8px;align-items:center;margin-left:12px}
+button{background:#232836;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+button:hover{background:#2c3342}
+button:disabled{opacity:.5;cursor:default}
 </style></head><body>
 <header>
   <h1>智能开发系统 · 编排看板</h1>
   <span id="meta" style="color:var(--muted);font-size:12px"></span>
+  <div class="toolbar">
+    <button id="btnRun">▶ 跑新需求</button>
+    <button id="btnResume">⏭ 续跑 resume</button>
+    <span id="act" style="font-size:12px;color:var(--muted)"></span>
+  </div>
   <div class="chips" id="chips"></div>
 </header>
 <main>
@@ -140,10 +154,79 @@ async function tick(){
 }
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 tick();setInterval(tick,3000);
+async function act(path,body,btn,label){
+  const el=document.getElementById(btn);const a=document.getElementById("act");
+  el.disabled=true;a.textContent=label+"…";
+  try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+    const j=await r.json();
+    a.textContent=j.ok?(label+"完成：合入"+(j.summary&&j.summary.merged!=null?j.summary.merged:"?")+" BLOCKED"+(j.summary&&j.summary.blocked!=null?j.summary.blocked:"?")):(label+"失败："+j.error);
+  }catch(e){a.textContent=label+"请求失败:"+e;}
+  el.disabled=false;tick();
+}
+document.getElementById("btnRun").onclick=()=>{const q=prompt("输入需求（会分解成多任务并按依赖编排执行）：","给系统加一个导出 CSV 报告的功能");if(q)act("/api/run",{requirement:q},"btnRun","跑需求");};
+document.getElementById("btnResume").onclick=()=>act("/api/resume",{},"btnResume","续跑");
 </script></body></html>`;
+
+function buildCtx(store: ReturnType<typeof createStore>): ExecCtx {
+  return {
+    runner: createAgentRunner(),
+    provider: createRepoProvider(),
+    git: createGitClient(),
+    store,
+    autoApprove: config.autoApprove,
+  };
+}
+
+function readBody(req: any): Promise<any> {
+  return new Promise((resolve) => {
+    let b = "";
+    req.on("data", (c: any) => (b += c));
+    req.on("end", () => {
+      try {
+        resolve(b ? JSON.parse(b) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
 
 const server = createServer(async (req, res) => {
   const url = req.url || "/";
+  const method = req.method || "GET";
+
+  if (method === "POST" && url === "/api/run") {
+    const body = await readBody(req);
+    const requirement = String(body.requirement || "").trim();
+    if (!requirement) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "requirement 不能为空" }));
+    }
+    try {
+      const store = createStore();
+      const { summary } = await runOrchestration(requirement, buildCtx(store));
+      store.close();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, summary }));
+    } catch (e: any) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+    }
+  }
+
+  if (method === "POST" && url === "/api/resume") {
+    try {
+      const store = createStore();
+      const summary = await runPending(store, buildCtx(store));
+      store.close();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, summary }));
+    } catch (e: any) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+    }
+  }
+
   if (url === "/api/state") {
     const data = buildState();
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
