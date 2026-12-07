@@ -87,6 +87,8 @@ worker 真调模型按 token 计费，首次实测：**单任务 claude ≈ $2.1
 3. **`WORKER_MODEL` 覆盖**：可切更便宜的模型；`WORKER_CONTEXT_BUDGET` 控上下文预算。
 
 > 注：API input tokens 仍随 agent 多轮历史累加，最终成本以真跑实测为准（需逐项授权计费）。
+>
+> **成本可观测**：claude 解析 `--output-format json` 的 `total_cost_usd/usage`；codex（大陆默认 worker）解析 `--json` 的 `token_usage_record`（input/output/total tokens，经 `selftest:codex` 用真实事件结构验证）。codex 走词元，stdout 无 USD，故成本列对 codex 显示 token 数。
 - **M2**：多任务依赖排序、CI 闸门、联调/契约冲突检测、最简 Web UI。
 
 ## 关键现实约束（诚实标注）
