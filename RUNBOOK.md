@@ -103,7 +103,20 @@ npm run sync:prs
 
 ---
 
-## 7. 安全红线（务必遵守）
+## 7. webhook 事件驱动（接收端已就绪，上线只差挂公网）
+回流现在靠 `sync:prs` 轮询。要做"合入即自动推进"，用 webhook（接收端代码 + HMAC 校验已实现并自测）：
+1. 设 `WEBHOOK_SECRET=<随机串>`，把 UI server 部署到一台**公网可达 HTTPS** 主机（本机内网/VPN 段不行）。
+2. GitHub 仓库 → Settings → Webhooks → Add webhook：
+   - Payload URL：`https://<你的主机>/webhook`
+   - Content type：`application/json`
+   - Secret：与 `WEBHOOK_SECRET` 相同
+   - Events：选 **Pull requests**
+3. 之后 PR 被合并/关闭 → GitHub POST 到 `/webhook` → 自动把对应任务翻 `MERGED`/`BLOCKED`。`sync:prs` 退化为兜底。
+> 校验逻辑已测：正确签名放行、篡改/错误签名 401、无 secret 配置 501。
+
+---
+
+## 8. 安全红线（务必遵守）
 - 绝不 auto-merge；合入是人工决定。
 - worker 只写 `agent/*` 分支，绝不碰 `main`。
 - token/key 只进 `.env`（gitignore），不进聊天/日志/git；推送走 SSH 的 URL 不含密钥。
