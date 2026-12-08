@@ -82,6 +82,9 @@ export const config = {
   // false=停在 REVIEW_PENDING，留给 `resume` 或人工合入。
   autoApprove: (process.env.AUTO_APPROVE || "true") !== "false",
 
+  // 契约冲突检测：auto（按文件语言感知，默认）| on | off（非 TS/Java 或想关掉时）。
+  contractCheck: (process.env.CONTRACT_CHECK || "auto") as "auto" | "on" | "off",
+
   worker: {
     // headless coding agent：codex（默认，大陆可用）| claude（大陆可能不可用）。
     kind: (process.env.AGENT_WORKER || "codex") as "claude" | "codex",

@@ -43,6 +43,7 @@ const fakeGit = {
   commitAll: () => "deadbeef",
   push: () => true,
   removeWorktree: () => {},
+  baseBranch: () => "main",
 } as unknown as GitClient;
 
 let failed = 0;

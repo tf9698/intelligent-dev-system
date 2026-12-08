@@ -6,7 +6,7 @@ import { execFileSync } from "child_process";
 import * as os from "os";
 import * as fs from "fs";
 import * as path from "path";
-import { listExports, removedExports, referencedSymbols, detectContractConflicts, changedExportSignatures, detectContractImpact } from "./contractCheck";
+import { listExports, removedExports, referencedSymbols, detectContractConflicts, changedExportSignatures, detectContractImpact, listJavaExports, removedJavaExports, changedJavaSignatures } from "./contractCheck";
 
 let failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -98,6 +98,54 @@ try {
   assert(imp.notable.length === 1 && imp.notable[0].symbols.includes("foo"), `改签名且被引用 → notable=[foo] (实际 ${JSON.stringify(imp.notable)})`);
 } catch (e) {
   assert(false, `impact 集成异常: ${String((e as any)?.message || e).slice(0, 120)}`);
+}
+
+// 9) Java 纯函数：public 类型/方法识别 + 移除 + 签名变更
+const jbase = "public class Foo {\n  public void bar(){}\n  private void hidden(){}\n}\n";
+const jex = listJavaExports(jbase);
+assert(jex.has("Foo") && jex.has("bar"), "Java 识别 public class Foo + public method bar");
+assert(!jex.has("hidden"), "Java private 方法不计入");
+assert(removedJavaExports(jbase, "public class Foo {\n}\n").includes("bar"), "删除 public bar → removedJava 含 bar");
+assert(
+  changedJavaSignatures(jbase, "public class Foo {\n  public void bar(int x){}\n}\n").includes("bar"),
+  "bar 参数增加 → changedJavaSignatures 含 bar"
+);
+
+// 10) Java 语言感知集成：删仍被引用的 public 类 → breaking；mode=off → 空
+try {
+  const dirJ = path.join(os.tmpdir(), "ids-java-" + Date.now().toString(36));
+  fs.mkdirSync(dirJ, { recursive: true });
+  const gJ = (args: string[]) => execFileSync("git", args, { cwd: dirJ, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  gJ(["init", "-q"]); gJ(["config", "user.email", "t@t"]); gJ(["config", "user.name", "t"]);
+  fs.writeFileSync(path.join(dirJ, "Foo.java"), "public class Foo {\n  public void bar(){}\n}\n");
+  fs.writeFileSync(path.join(dirJ, "Consumer.java"), "class Consumer {\n  void c(){ new Foo().bar(); }\n}\n");
+  gJ(["add", "-A"]); gJ(["commit", "-q", "-m", "base"]);
+  const baseJ = gJ(["rev-parse", "HEAD"]).trim();
+  fs.writeFileSync(path.join(dirJ, "Foo.java"), "public class Baz {\n}\n"); // 删了 Foo/bar，Consumer 仍引用
+  const impJ = detectContractImpact(dirJ, baseJ, ["Foo.java"]);
+  assert(impJ.breaking.length === 1 && impJ.breaking[0].symbols.includes("Foo"), `Java 删被引用类 → breaking 含 Foo (实际 ${JSON.stringify(impJ.breaking)})`);
+  const off = detectContractImpact(dirJ, baseJ, ["Foo.java"], "off");
+  assert(off.breaking.length === 0 && off.notable.length === 0, "mode=off → 不检测");
+} catch (e) {
+  assert(false, `Java 集成异常: ${String((e as any)?.message || e).slice(0, 120)}`);
+}
+
+// 11) Java 签名变更且被引用 → notable（非 breaking）
+try {
+  const dirS = path.join(os.tmpdir(), "ids-javasi-" + Date.now().toString(36));
+  fs.mkdirSync(dirS, { recursive: true });
+  const gS = (args: string[]) => execFileSync("git", args, { cwd: dirS, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  gS(["init", "-q"]); gS(["config", "user.email", "t@t"]); gS(["config", "user.name", "t"]);
+  fs.writeFileSync(path.join(dirS, "Foo.java"), "public class Foo {\n  public int calc(int a){ return a; }\n}\n");
+  fs.writeFileSync(path.join(dirS, "Consumer.java"), "class Consumer {\n  void c(){ new Foo().calc(1); }\n}\n");
+  gS(["add", "-A"]); gS(["commit", "-q", "-m", "base"]);
+  const baseS = gS(["rev-parse", "HEAD"]).trim();
+  fs.writeFileSync(path.join(dirS, "Foo.java"), "public class Foo {\n  public int calc(int a, int b){ return a + b; }\n}\n");
+  const impS = detectContractImpact(dirS, baseS, ["Foo.java"]);
+  assert(impS.breaking.length === 0, "Java 未删公开符号 → breaking 空");
+  assert(impS.notable.length === 1 && impS.notable[0].symbols.includes("calc"), `Java 改签名且被引用 → notable=[calc] (实际 ${JSON.stringify(impS.notable)})`);
+} catch (e) {
+  assert(false, `Java 签名集成异常: ${String((e as any)?.message || e).slice(0, 120)}`);
 }
 
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项失败`);

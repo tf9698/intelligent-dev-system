@@ -6,6 +6,7 @@
 import { advance } from "./stateMachine";
 import { topoWaves, downstreamOf } from "./scheduler";
 import { detectContractImpact } from "./contractCheck";
+import { config } from "../config";
 import { AgentResult, TaskRecord, TaskState } from "../types";
 import type { AgentRunner } from "../worker/agentRunner";
 import type { RepoProvider } from "../repo/provider";
@@ -46,7 +47,7 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
     // 联调契约影响分级：breaking(删了仍被引用)→BLOCKED；notable(改签名且被引用)→PR 上提醒
     let impact = { breaking: [], notable: [] } as ReturnType<typeof detectContractImpact>;
     try {
-      impact = detectContractImpact(dir, stackBase || git.baseBranch(), out.filesChanged);
+      impact = detectContractImpact(dir, stackBase || git.baseBranch(), out.filesChanged, config.contractCheck);
     } catch {
       /* 检测失败不阻断主流程 */
     }
@@ -64,7 +65,7 @@ export async function executeRecord(r: TaskRecord, ctx: ExecCtx): Promise<void> 
       return;
     }
     advance(r, TaskState.REVIEW_PENDING, "PR 已开");
-    const pr = await provider.openPullRequest(r.task, r.result, stackBase || "main");
+    const pr = await provider.openPullRequest(r.task, r.result, stackBase || git.baseBranch());
     r.prNumber = pr.number;
     r.prUrl = pr.webUrl;
     // 非破坏但影响联调的签名变更 → 自动在 PR 贴提醒（失败不阻断）

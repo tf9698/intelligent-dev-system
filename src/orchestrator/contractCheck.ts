@@ -75,18 +75,62 @@ export interface ContractConflict {
 }
 
 function trackedTsFiles(repoDir: string): string[] {
+  return trackedFiles(repoDir, ["*.ts", "*.tsx"]);
+}
+
+/** git ls-files 指定 glob（用于按语言取消费者文件）。 */
+function trackedFiles(repoDir: string, patterns: string[]): string[] {
   try {
-    return execFileSync("git", ["ls-files", "*.ts", "*.tsx"], {
-      cwd: repoDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    })
+    const args = ["ls-files", "--", ...patterns];
+    return execFileSync("git", args, { cwd: repoDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
       .split(/\r?\n/)
       .filter(Boolean);
   } catch {
     return [];
   }
 }
+
+// ---- Java 分析器（Phase 2：让契约检测在 Java 仓真正生效，而非静默空跑）----
+// 公开 API 面 = public 类型(class/interface/enum/record/@interface) + public 方法名。
+const JAVA_TYPE_RE = /\bpublic\s+(?:final\s+|abstract\s+|static\s+)*(?:class|interface|enum|record|@interface)\s+([A-Za-z_]\w*)/g;
+const JAVA_METHOD_RE = /\bpublic\s+(?:static\s+|final\s+|synchronized\s+|abstract\s+|default\s+)*(?:[\w$<>\[\],.\s?]+?)\s+([A-Za-z_$]\w*)\s*\(/g;
+
+export function listJavaExports(src: string): Set<string> {
+  const out = new Set<string>();
+  for (const re of [JAVA_TYPE_RE, JAVA_METHOD_RE]) {
+    let m: RegExpExecArray | null;
+    const r = new RegExp(re.source, "g");
+    while ((m = r.exec(src))) out.add(m[1]);
+  }
+  return out;
+}
+
+export function removedJavaExports(baseSrc: string, headSrc: string): string[] {
+  const b = listJavaExports(baseSrc);
+  const h = listJavaExports(headSrc);
+  return [...b].filter((n) => !h.has(n));
+}
+
+function javaDeclLine(src: string, name: string): string {
+  const esc = name.replace(/[$]/g, "\\$");
+  for (const line of src.split(/\r?\n/)) {
+    if (new RegExp(`\\bpublic\\s+[^;{]*\\b${esc}\\b\\s*[({]`).test(line)) return line.trim();
+  }
+  return "";
+}
+
+export function changedJavaSignatures(baseSrc: string, headSrc: string): string[] {
+  const both = [...listJavaExports(baseSrc)].filter((n) => listJavaExports(headSrc).has(n));
+  return both.filter((n) => javaDeclLine(baseSrc, n) !== javaDeclLine(headSrc, n));
+}
+
+/** 按扩展名判定语言；用于 dispatch。 */
+function langOf(file: string): "ts" | "java" | "none" {
+  if (/\.(ts|tsx)$/.test(file)) return "ts";
+  if (/\.java$/.test(file)) return "java";
+  return "none";
+}
+
 
 /**
  * 对一次任务改动做契约检查（自包含、按需扫描，纯新增/无移除时几乎零成本）：
@@ -139,15 +183,26 @@ export interface ContractImpact {
 }
 
 /**
- * 契约影响分级：
- * breaking = 删了仍被引用的导出；notable = 改了签名且被引用的导出。
- * 仅在确有移除或签名变化时才扫消费者（省成本）。
+ * 契约影响分级（语言感知，Phase 2）：
+ * breaking = 删了仍被引用的公开符号；notable = 改了签名且被引用的公开符号。
+ * 按文件扩展名选分析器（.ts/.tsx→TS，.java→Java），其它语言跳过。
+ * mode: "off" 整体跳过；"auto"/"on" 语言感知。仅在确有移除/签名变化时才扫消费者（省成本）。
  */
-export function detectContractImpact(repoDir: string, baseRef: string, filesChanged: string[]): ContractImpact {
+export function detectContractImpact(
+  repoDir: string,
+  baseRef: string,
+  filesChanged: string[],
+  mode: "auto" | "on" | "off" = "auto"
+): ContractImpact {
+  const impact: ContractImpact = { breaking: [], notable: [] };
+  if (mode === "off") return impact;
+
   const fs = require("fs");
   const removedByFile = new Map<string, string[]>();
   const changedByFile = new Map<string, string[]>();
   for (const file of filesChanged) {
+    const lang = langOf(file);
+    if (lang === "none") continue; // 未知语言不臆断
     const baseSrc = gitShow(repoDir, baseRef, file);
     if (!baseSrc) continue; // 新增文件
     let headSrc = "";
@@ -156,15 +211,14 @@ export function detectContractImpact(repoDir: string, baseRef: string, filesChan
     } catch {
       continue;
     }
-    const removed = removedExports(baseSrc, headSrc);
-    const changed = changedExportSignatures(baseSrc, headSrc);
+    const removed = lang === "java" ? removedJavaExports(baseSrc, headSrc) : removedExports(baseSrc, headSrc);
+    const changed = lang === "java" ? changedJavaSignatures(baseSrc, headSrc) : changedExportSignatures(baseSrc, headSrc);
     if (removed.length) removedByFile.set(file, removed);
     if (changed.length) changedByFile.set(file, changed);
   }
-  const impact: ContractImpact = { breaking: [], notable: [] };
   if (!removedByFile.size && !changedByFile.size) return impact;
 
-  const consumers = trackedTsFiles(repoDir)
+  const consumers = trackedFiles(repoDir, ["*.ts", "*.tsx", "*.java"])
     .filter((p) => !removedByFile.has(p) && !changedByFile.has(p))
     .map((p) => {
       try {
