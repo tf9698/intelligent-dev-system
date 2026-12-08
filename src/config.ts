@@ -45,6 +45,8 @@ export const config = {
     token: process.env.GITEE_TOKEN || "",
     owner: process.env.GITEE_OWNER || "",
     repo: process.env.GITEE_REPO || "intelligent-dev-system",
+    // 推送 HTTPS 用的账号名（Gitee 用 私人令牌当密码时通常填你的登录名）；留空回退 x-access-token。
+    user: process.env.GITEE_USER || "",
     get configured(): boolean {
       return !!(this.token && this.owner && this.repo);
     },

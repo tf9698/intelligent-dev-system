@@ -16,6 +16,8 @@
     "worker:pilot": "tsx src/worker/pilot.ts",
     "verify:github": "tsx src/live.ts verify",
     "live:pr": "tsx src/live.ts pr",
+    "verify:gitee": "tsx src/giteeLive.ts verify",
+    "gitee:pr": "tsx src/giteeLive.ts pr",
     "store:inspect": "tsx src/store/inspect.ts",
     "resume": "tsx src/orchestrator/resume.ts",
     "sync:prs": "tsx src/orchestrator/poller.ts",
