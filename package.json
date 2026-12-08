@@ -17,6 +17,8 @@
     "verify:github": "tsx src/live.ts verify",
     "live:pr": "tsx src/live.ts pr",
     "verify:gitee": "tsx src/giteeLive.ts verify",
+    "gitee:clone": "tsx src/giteeLive.ts clone",
+    "gitee:state": "tsx src/giteeLive.ts state",
     "gitee:pr": "tsx src/giteeLive.ts pr",
     "store:inspect": "tsx src/store/inspect.ts",
     "resume": "tsx src/orchestrator/resume.ts",

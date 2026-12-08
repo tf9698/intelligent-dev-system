@@ -49,6 +49,32 @@ async function verify(): Promise<{ owner: string; repo: string; defaultBranch: s
   return { owner, repo, defaultBranch: j.default_branch || "master" };
 }
 
+/** 用带 token 的 HTTPS URL 浅克隆 fork 到 TARGET_REPO_PATH，随后把 origin 改回不含 token 的干净 URL。 */
+function cloneFork(): void {
+  const { owner, repo } = mustConfigured();
+  const target = config.git.targetPath;
+  const fs = require("fs") as typeof import("fs");
+  if (fs.existsSync(target)) {
+    console.log(`目标已存在，跳过克隆: ${target}`);
+    return;
+  }
+  const user = config.gitee.user || "x-access-token";
+  const authUrl = `https://${user}:${TOKEN()}@gitee.com/${owner}/${repo}.git`;
+  const cleanUrl = `https://gitee.com/${owner}/${repo}.git`;
+  console.log(`浅克隆 fork → ${target} (depth=1)`);
+  try {
+    execFileSync("git", ["clone", "--depth", "1", authUrl, target], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300000,
+    });
+  } catch (e: any) {
+    throw new Error(`clone 失败: ${String(e?.stderr || e?.message || e).replace(TOKEN(), "***")}`);
+  }
+  // 把 origin 换成不含 token 的干净 URL，避免令牌落进 .git/config。
+  execFileSync("git", ["-C", target, "remote", "set-url", "origin", cleanUrl], { stdio: "ignore" });
+  const head = execFileSync("git", ["-C", target, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
+  console.log(`✅ 克隆完成: ${target} | 当前分支=${head} | origin 已设为干净 URL(不含 token)`);
+}
+
 /** 用带 token 的 HTTPS URL 推送一个 refspec（Gitee 无 SSH-over-443 的现成通道，走 HTTPS）。 */
 function pushTokenUrl(refspec: string): { ok: boolean; out: string } {
   const user = config.gitee.user || "x-access-token";
@@ -93,11 +119,21 @@ async function pr(branchArg?: string): Promise<void> {
   console.log(`   合入后跑  npm run sync:prs  验证回流（REPO_PROVIDER=gitee）。`);
 }
 
+/** 只读查询某个 Gitee PR 的真实状态（证明轮询回流读的是真值，非 DRY-RUN）。 */
+async function prState(number: number): Promise<void> {
+  mustConfigured();
+  const provider = createRepoProvider();
+  const pr = await provider.getPullRequest(number);
+  console.log(`provider=${provider.name} PR #${number} 真实状态 = ${pr.state} | ${pr.webUrl}`);
+}
+
 async function main(): Promise<void> {
   const mode = process.argv[2] || "verify";
   if (mode === "verify") await verify();
+  else if (mode === "clone") await cloneFork();
+  else if (mode === "state") await prState(parseInt(process.argv[3] || "1", 10));
   else if (mode === "pr") await pr(process.argv[3]);
-  else throw new Error(`未知模式 ${mode}（verify|pr）`);
+  else throw new Error(`未知模式 ${mode}（verify|clone|state|pr）`);
 }
 
 main().catch((e) => {
